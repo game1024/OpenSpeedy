@@ -91,6 +91,8 @@ const ProcessRow = React.memo(function ProcessRow({
   );
 }, (prev, next) =>
   prev.p.pid === next.p.pid && prev.on === next.on && prev.start === next.start && prev.selected === next.selected && prev.showMem === next.showMem
+  && prev.p.memory_kb === next.p.memory_kb && prev.p.window_title === next.p.window_title
+  && prev.icons[prev.p.pid] === next.icons[next.p.pid]
 );
 
 const ProcessTable = function ProcessTable({
