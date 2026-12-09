@@ -28,8 +28,16 @@
 
 #pragma once
 
-#if !(defined _M_IX86) && !(defined _M_X64) && !(defined __i386__) && !(defined __x86_64__)
-    #error MinHook supports only x86 and x64 systems.
+#if !(defined _M_IX86) && !(defined _M_X64) && !(defined __i386__) && !(defined __x86_64__) \
+    && !(defined _M_ARM64) && !(defined __aarch64__)
+    #error MinHook supports only x86, x64 and ARM64 systems.
+#endif
+
+// The ARM64 backend (OpenSpeedy port) patches classic native ARM64 code only.
+// ARM64EC defines _M_X64 and would silently select the x64 backend, which
+// would write x64 opcodes over ARM64EC code — refuse to build instead.
+#if (defined _M_ARM64EC) || (defined __arm64ec__)
+    #error MinHook does not support ARM64EC; build the native ARM64 target instead.
 #endif
 
 #include <windows.h>

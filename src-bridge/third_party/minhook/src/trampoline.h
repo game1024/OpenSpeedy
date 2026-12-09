@@ -87,13 +87,23 @@ typedef struct _JCC_ABS
 
 #pragma pack(pop)
 
+#if defined(MH_ARCH_ARM64)    // Defined in buffer.h; include it first.
+// ARM64 hook layout:
+//   target:     B relay                          (one aligned 4-byte store)
+//   relay:      LDR X17, #8 ; BR X17 ; .quad pDetour
+//   trampoline: <relocated first instruction> ; LDR X17, #8 ; BR X17 ;
+//               .quad pTarget + 4 ; [literal pool]
+#define ARM64_PATCH_SIZE    4       // Bytes overwritten at the target.
+#define ARM64_RELAY_SIZE    16      // LDR + BR + 8-byte literal.
+#endif
+
 typedef struct _TRAMPOLINE
 {
     LPVOID pTarget;         // [In] Address of the target function.
     LPVOID pDetour;         // [In] Address of the detour function.
     LPVOID pTrampoline;     // [In] Buffer address for the trampoline and relay function.
 
-#if defined(_M_X64) || defined(__x86_64__)
+#if defined(_M_X64) || defined(__x86_64__) || defined(MH_ARCH_ARM64)
     LPVOID pRelay;          // [Out] Address of the relay function.
 #endif
     BOOL   patchAbove;      // [Out] Should use the hot patch area?

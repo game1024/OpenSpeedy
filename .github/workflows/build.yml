@@ -5,15 +5,16 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     strategy:
       matrix:
-        arch: [x64]
+        arch: [x64, arm64]
 
+    # Only the x64 artifacts are sent to signing.
     outputs:
       version: ${{ steps.version.outputs.version }}
-      msi-artifact-id: ${{ steps.upload-unsigned-msi.outputs.artifact-id }}
-      portable-artifact-id: ${{ steps.upload-unsigned-portable.outputs.artifact-id }}
+      msi-artifact-id: ${{ matrix.arch == 'x64' && steps.upload-unsigned-msi.outputs.artifact-id || '' }}
+      portable-artifact-id: ${{ matrix.arch == 'x64' && steps.upload-unsigned-portable.outputs.artifact-id || '' }}
 
     steps:
       - name: Checkout
@@ -27,7 +28,7 @@ jobs:
           cache-dependency-path: package-lock.json
 
       - name: Setup Rust targets
-        run: rustup target add i686-pc-windows-msvc
+        run: rustup target add i686-pc-windows-msvc x86_64-pc-windows-msvc
 
       - name: Cache Cargo registry
         uses: actions/cache@v5
@@ -55,20 +56,22 @@ jobs:
         id: upload-unsigned-msi
         uses: actions/upload-artifact@v4
         with:
-          name: OpenSpeedy-${{ steps.version.outputs.version }}-msi-unsigned
+          name: OpenSpeedy-${{ steps.version.outputs.version }}${{ matrix.arch == 'arm64' && '-arm64' || '' }}-msi-unsigned
           path: src-tauri/target/release/bundle/msi/*.msi
 
       - name: Upload unsigned portable
         id: upload-unsigned-portable
         uses: actions/upload-artifact@v4
         with:
-          name: OpenSpeedy-${{ steps.version.outputs.version }}-portable-unsigned
+          name: OpenSpeedy-${{ steps.version.outputs.version }}${{ matrix.arch == 'arm64' && '-arm64' || '' }}-portable-unsigned
           path: |
             src-tauri/target/release/openspeedy.exe
             src-tauri/target/release/bridge32.exe
             src-tauri/target/release/bridge64.exe
+            src-tauri/target/release/bridgearm64.exe
             src-tauri/target/release/speedpatch32.dll
             src-tauri/target/release/speedpatch64.dll
+            src-tauri/target/release/speedpatcharm64.dll
 
   sign:
     needs: build
