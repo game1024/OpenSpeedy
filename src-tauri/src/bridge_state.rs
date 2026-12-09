@@ -1,4 +1,4 @@
-//! Readiness of the two bridge processes.
+//! Readiness of the bridge processes (bridge64, bridge32, bridgearm64).
 //!
 //! The bridges are spawned on a background thread so the event loop and the
 //! WebView can paint immediately. Commands that need a bridge wait here until
@@ -17,11 +17,12 @@ pub enum Phase {
     Stopped,
 }
 
-/// Index 0 is bridge64 (x64 targets), index 1 is bridge32 (x86 targets).
-static STATE: Mutex<[Phase; 2]> = Mutex::new([Phase::Starting; 2]);
+/// Index 0 is bridge64 (x64 targets), index 1 is bridge32 (x86 targets),
+/// index 2 is bridgearm64 (native ARM64 targets, Windows on ARM only).
+static STATE: Mutex<[Phase; 3]> = Mutex::new([Phase::Starting; 3]);
 static CV: Condvar = Condvar::new();
 
-fn lock_state() -> MutexGuard<'static, [Phase; 2]> {
+fn lock_state() -> MutexGuard<'static, [Phase; 3]> {
     match STATE.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
@@ -29,7 +30,11 @@ fn lock_state() -> MutexGuard<'static, [Phase; 2]> {
 }
 
 fn index(arch: &str) -> usize {
-    if arch == "x86" { 1 } else { 0 }
+    match arch {
+        "x86" => 1,
+        "arm64" => 2,
+        _ => 0,
+    }
 }
 
 pub fn set(arch: &str, phase: Phase) {
@@ -46,8 +51,9 @@ pub fn set(arch: &str, phase: Phase) {
 
 pub fn stop_all() {
     let mut state = lock_state();
-    state[0] = Phase::Stopped;
-    state[1] = Phase::Stopped;
+    for slot in state.iter_mut() {
+        *slot = Phase::Stopped;
+    }
     drop(state);
     CV.notify_all();
 }

@@ -130,34 +130,12 @@ pub fn enumerate_modules(pid: u32) -> Vec<ModuleInfo> {
         Err(_) => return modules,
     };
 
-    // Determine module filter flag: 32-bit or 64-bit modules
-    let filter = {
-        let mut wow64 = windows::Win32::Foundation::BOOL::default();
-        let kernel32_wide = to_wide("kernel32.dll");
-        let k32 = unsafe {
-            windows::Win32::System::LibraryLoader::GetModuleHandleW(
-                windows::core::PCWSTR::from_raw(kernel32_wide.as_ptr()),
-            )
-            .unwrap_or_default()
-        };
-        let is_wow64_proc: Option<
-            unsafe extern "system" fn(
-                windows::Win32::Foundation::HANDLE,
-                *mut windows::Win32::Foundation::BOOL,
-            ) -> windows::Win32::Foundation::BOOL,
-        > = unsafe {
-            std::mem::transmute(windows::Win32::System::LibraryLoader::GetProcAddress(
-                k32,
-                windows::core::s!("IsWow64Process"),
-            ))
-        };
-        let is_wow64 = if let Some(f) = is_wow64_proc {
-            unsafe { let _ = f(h_proc, &mut wow64); }
-            wow64.as_bool()
-        } else {
-            false
-        };
-        if is_wow64 { LIST_MODULES_32BIT } else { LIST_MODULES_64BIT }
+    // Determine module filter flag: 32-bit or 64-bit modules. Only 32-bit
+    // WOW64 guests (x86, ARM32) use the 32-bit list; x64 (native or emulated
+    // on ARM64) and native ARM64 processes both use the 64-bit list.
+    let filter = match process_machine(h_proc) {
+        Some(IMAGE_FILE_MACHINE_I386) | Some(IMAGE_FILE_MACHINE_ARMNT) => LIST_MODULES_32BIT,
+        _ => LIST_MODULES_64BIT,
     };
 
     let mut h_mods: Vec<HMODULE> = vec![HMODULE::default(); 1024];
@@ -690,6 +668,95 @@ fn is_admin(pid: u32) -> bool {
     result.is_ok() && elevation.TokenIsElevated != 0
 }
 
+// ---------------------------------------------------------------------------
+// Target machine detection
+//
+// IsWow64Process cannot tell x64 from native ARM64 on Windows on ARM (neither
+// is WOW64), so the machine type is resolved in three steps:
+//   1. IsWow64Process2 — a non-UNKNOWN process machine means a WOW64 guest.
+//   2. GetProcessInformation(ProcessMachineTypeInfo) — splits non-WOW64
+//      processes into AMD64 (incl. x64 emulated on ARM64) and ARM64.
+//   3. Fallbacks: native machine from IsWow64Process2 (no x64 emulation
+//      exists before ProcessMachineTypeInfo), then legacy IsWow64Process.
+// Resolved dynamically so the app still starts on systems predating them.
+// ---------------------------------------------------------------------------
+const IMAGE_FILE_MACHINE_UNKNOWN: u16 = 0;
+const IMAGE_FILE_MACHINE_I386: u16 = 0x014C;
+const IMAGE_FILE_MACHINE_ARMNT: u16 = 0x01C4;
+const IMAGE_FILE_MACHINE_AMD64: u16 = 0x8664;
+const IMAGE_FILE_MACHINE_ARM64: u16 = 0xAA64;
+/// `PROCESS_INFORMATION_CLASS::ProcessMachineTypeInfo`
+const PROCESS_MACHINE_TYPE_INFO: i32 = 9;
+
+/// Layout of `PROCESS_MACHINE_INFORMATION`.
+#[repr(C)]
+#[derive(Default)]
+#[allow(dead_code)]
+struct ProcessMachineInformation {
+    process_machine: u16,
+    res0: u16,
+    machine_attributes: u32,
+}
+
+type IsWow64Process2Fn = unsafe extern "system" fn(HANDLE, *mut u16, *mut u16) -> windows::Win32::Foundation::BOOL;
+type GetProcessInformationFn =
+    unsafe extern "system" fn(HANDLE, i32, *mut std::ffi::c_void, u32) -> windows::Win32::Foundation::BOOL;
+
+/// Machine type (IMAGE_FILE_MACHINE_*) of the code a process runs, or `None`
+/// when it cannot be determined. `h` needs PROCESS_QUERY_(LIMITED_)INFORMATION.
+fn process_machine(h: HANDLE) -> Option<u16> {
+    let kernel32_wide = to_wide("kernel32.dll");
+    let k32 = unsafe {
+        windows::Win32::System::LibraryLoader::GetModuleHandleW(PCWSTR::from_raw(kernel32_wide.as_ptr()))
+    }
+    .ok()?;
+
+    let is_wow64_2: Option<IsWow64Process2Fn> = unsafe {
+        std::mem::transmute(windows::Win32::System::LibraryLoader::GetProcAddress(
+            k32,
+            windows::core::s!("IsWow64Process2"),
+        ))
+    };
+    if let Some(f) = is_wow64_2 {
+        let mut process = IMAGE_FILE_MACHINE_UNKNOWN;
+        let mut native = IMAGE_FILE_MACHINE_UNKNOWN;
+        if unsafe { f(h, &mut process, &mut native) }.as_bool() {
+            if process != IMAGE_FILE_MACHINE_UNKNOWN {
+                return Some(process); // WOW64 guest
+            }
+            let get_info: Option<GetProcessInformationFn> = unsafe {
+                std::mem::transmute(windows::Win32::System::LibraryLoader::GetProcAddress(
+                    k32,
+                    windows::core::s!("GetProcessInformation"),
+                ))
+            };
+            if let Some(g) = get_info {
+                let mut info = ProcessMachineInformation::default();
+                let ok = unsafe {
+                    g(
+                        h,
+                        PROCESS_MACHINE_TYPE_INFO,
+                        &mut info as *mut _ as *mut std::ffi::c_void,
+                        std::mem::size_of::<ProcessMachineInformation>() as u32,
+                    )
+                };
+                if ok.as_bool() && info.process_machine != IMAGE_FILE_MACHINE_UNKNOWN {
+                    return Some(info.process_machine);
+                }
+            }
+            if native != IMAGE_FILE_MACHINE_UNKNOWN {
+                return Some(native);
+            }
+        }
+    }
+
+    let mut is_wow64 = windows::Win32::Foundation::BOOL::default();
+    unsafe { IsWow64Process(h, &mut is_wow64) }.ok()?;
+    Some(if is_wow64.as_bool() { IMAGE_FILE_MACHINE_I386 } else { IMAGE_FILE_MACHINE_AMD64 })
+}
+
+/// Arch string used by the UI and by bridge routing: "x86", "x64", "arm64".
+/// ARM32 WOW64 guests report "arm32" (no bridge serves them).
 fn detect_arch(pid: u32) -> String {
     let handle = open_process(pid);
     if handle.is_none() {
@@ -697,15 +764,16 @@ fn detect_arch(pid: u32) -> String {
     }
     let handle = handle.unwrap();
 
-    let mut is_wow64 = windows::Win32::Foundation::BOOL::default();
-    let result = unsafe { IsWow64Process(handle, &mut is_wow64) };
+    let machine = process_machine(handle);
 
     let _ = unsafe { CloseHandle(handle) };
 
-    if result.is_ok() && is_wow64.as_bool() {
-        "x86".to_string()
-    } else {
-        "x64".to_string()
+    match machine {
+        Some(IMAGE_FILE_MACHINE_I386) => "x86".to_string(),
+        Some(IMAGE_FILE_MACHINE_ARM64) => "arm64".to_string(),
+        Some(IMAGE_FILE_MACHINE_ARMNT) => "arm32".to_string(),
+        // AMD64, unknown, or undeterminable: keep the historical default.
+        _ => "x64".to_string(),
     }
 }
 

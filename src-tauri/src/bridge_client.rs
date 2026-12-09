@@ -1,4 +1,5 @@
-//! Named-pipe client for communicating with bridge64.exe / bridge32.exe.
+//! Named-pipe client for communicating with bridge64.exe / bridge32.exe /
+//! bridgearm64.exe.
 //! Uses persistent pipe connections — one HANDLE cached per pipe, reused
 //! across commands. Reconnects automatically if the pipe breaks.
 
@@ -13,10 +14,13 @@ use windows::Win32::Storage::FileSystem::{
 
 const PIPE_64: &str = r"\\.\pipe\OpenSpeedyBridge64";
 const PIPE_32: &str = r"\\.\pipe\OpenSpeedyBridge32";
+/// bridgearm64.exe — native ARM64 targets on Windows on ARM.
+const PIPE_ARM64: &str = r"\\.\pipe\OpenSpeedyBridgeArm64";
 
 // HANDLE is not Send, so store the raw value as isize
 static P64: Mutex<Option<isize>> = Mutex::new(None);
 static P32: Mutex<Option<isize>> = Mutex::new(None);
+static PARM64: Mutex<Option<isize>> = Mutex::new(None);
 
 fn handle_val(h: HANDLE) -> isize { h.0 as isize }
 fn handle_from(v: isize) -> HANDLE { HANDLE(v as *mut std::ffi::c_void) }
@@ -45,7 +49,7 @@ fn open_pipe(name: &str) -> Option<HANDLE> {
 }
 
 fn cache_for(pipe: &str) -> &Mutex<Option<isize>> {
-    if pipe == PIPE_32 { &P32 } else { &P64 }
+    if pipe == PIPE_32 { &P32 } else if pipe == PIPE_ARM64 { &PARM64 } else { &P64 }
 }
 
 /// Send one command over a persistent pipe connection. Returns the response
@@ -190,6 +194,48 @@ pub fn bridge64_get_status(pid: u32) -> Option<bool> {
 }
 pub fn bridge32_get_status(pid: u32) -> Option<bool> {
     match pipe_command(PIPE_32, &format!("STATUS {pid}"))?.as_str() {
+        "OK ENABLED" => Some(true),
+        "OK DISABLED" => Some(false),
+        _ => None,
+    }
+}
+
+// ── bridgearm64 (native ARM64 targets on Windows on ARM) ──
+
+/// Check if bridgearm64 is running and responsive.
+pub fn bridgearm64_health() -> bool {
+    pipe_command(PIPE_ARM64, "GETSPEED").map(|r| r.starts_with("OK")).unwrap_or(false)
+}
+
+/// Set speed factor via bridgearm64.
+pub fn bridgearm64_set_speed(factor: f64) -> bool {
+    pipe_command(PIPE_ARM64, &format!("SETSPEED {factor}")).map(|r| r.starts_with("OK")).unwrap_or(false)
+}
+
+/// Get speed factor from bridgearm64.
+pub fn bridgearm64_get_speed() -> Option<f64> {
+    pipe_command(PIPE_ARM64, "GETSPEED").and_then(|r| r.strip_prefix("OK ").and_then(|s| s.parse().ok()))
+}
+
+pub fn bridgearm64_inject(pid: u32) -> bool {
+    pipe_command(PIPE_ARM64, &format!("INJECT {pid}")).map(|r| r == "OK").unwrap_or(false)
+}
+
+#[allow(dead_code)]
+pub fn bridgearm64_eject(pid: u32) -> bool {
+    pipe_command(PIPE_ARM64, &format!("EJECT {pid}")).map(|r| r == "OK").unwrap_or(false)
+}
+
+pub fn bridgearm64_enable(pid: u32) -> bool {
+    pipe_command(PIPE_ARM64, &format!("ENABLE {pid}")).map(|r| r == "OK").unwrap_or(false)
+}
+
+pub fn bridgearm64_disable(pid: u32) -> bool {
+    pipe_command(PIPE_ARM64, &format!("DISABLE {pid}")).map(|r| r == "OK").unwrap_or(false)
+}
+
+pub fn bridgearm64_get_status(pid: u32) -> Option<bool> {
+    match pipe_command(PIPE_ARM64, &format!("STATUS {pid}"))?.as_str() {
         "OK ENABLED" => Some(true),
         "OK DISABLED" => Some(false),
         _ => None,
