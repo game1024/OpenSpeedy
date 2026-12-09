@@ -46,8 +46,7 @@ function App() {
   const [platformVersion, setPlatformVersion] = useState("");
   const [b64, setB64] = useState<boolean | null>(null);
   const [b32, setB32] = useState<boolean | null>(null);
-  // bridgearm64 (native ARM64 targets). Only shown on ARM64 builds or once it
-  // reports healthy, so x64 hosts don't get a permanently red chip.
+  // bridgearm64: shown only on ARM64 builds, or once it reports healthy.
   const [bArm, setBArm] = useState<boolean | null>(null);
   const [gpuName, setGpuName] = useState("");
   const [gpuUsedMb, setGpuUsedMb] = useState(0);
@@ -147,8 +146,7 @@ function App() {
     getTauriVersion().then(setTauriVersion).catch(() => {});
     Promise.all([platform(), arch(), osVersion()])
       .then(([pt, pa, pv]) => { setPlatformType(pt); setPlatformArch(pa); setPlatformVersion(pv); })
-      // Don't guess x86_64 on failure: the app also ships as a native ARM64 build.
-      .catch(() => { setPlatformType("windows"); setPlatformArch("unknown"); setPlatformVersion("unknown"); });
+      .catch(() => { setPlatformType("windows"); setPlatformArch("x86_64"); setPlatformVersion("unknown"); });
   }, []);
 
   // The bridges start on a background thread. Flip the B64/B32 indicators as
