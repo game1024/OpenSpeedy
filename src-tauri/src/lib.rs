@@ -49,8 +49,9 @@ fn ensure_bridges(app: tauri::AppHandle) {
         .unwrap_or_default();
     applog::info("bridge", format!("looking for bridge binaries in {}", exe_dir.display()));
 
-    let targets: [(&str, &str); 2] = [("bridge64.exe", "x64"), ("bridge32.exe", "x86")];
-    let mut spawned = [false; 2];
+    // bridgearm64.exe ships only in ARM64 packages (native ARM64 games).
+    let targets: [(&str, &str); 3] = [("bridge64.exe", "x64"), ("bridge32.exe", "x86"), ("bridgearm64.exe", "arm64")];
+    let mut spawned = [false; 3];
 
     for (i, (name, _arch)) in targets.iter().enumerate() {
         let path = exe_dir.join(name);
@@ -98,9 +99,10 @@ fn ensure_bridges(app: tauri::AppHandle) {
     // released before the checks: shutdown must not wait for them.
     drop(children);
 
-    let health_checks: [(fn() -> bool, &str, &str); 2] = [
+    let health_checks: [(fn() -> bool, &str, &str); 3] = [
         (bridge_client::bridge64_health as fn() -> bool, "bridge64", "x64"),
         (bridge_client::bridge32_health as fn() -> bool, "bridge32", "x86"),
+        (bridge_client::bridgearm64_health as fn() -> bool, "bridgearm64", "arm64"),
     ];
 
     // Check both bridges in parallel: a slow bridge32 must not delay bridge64.
@@ -227,13 +229,21 @@ async fn bridge32_health() -> bool {
 }
 
 #[tauri::command(async)]
+async fn bridgearm64_health() -> bool {
+    bridge_client::bridgearm64_health()
+}
+
+#[tauri::command(async)]
 async fn bridge_set_speed(factor: f64) -> bool {
     // On cold start the bridges may still be launching; wait for whichever
     // becomes ready first, then apply the factor to both.
+    // bridgearm64 is included too; a bridge that was never spawned is marked
+    // failed and adds no wait.
     let ready = tauri::async_runtime::spawn_blocking(|| {
         let x64 = bridge_state::wait_ready("x64", Duration::from_secs(5));
         let x86 = bridge_state::wait_ready("x86", Duration::from_secs(5));
-        x64 || x86
+        let arm64 = bridge_state::wait_ready("arm64", Duration::from_secs(5));
+        x64 || x86 || arm64
     }).await.unwrap_or(false);
     if !ready {
         applog::warn("bridge", "set_speed skipped: no bridge ready");
@@ -241,7 +251,8 @@ async fn bridge_set_speed(factor: f64) -> bool {
     }
     let a = bridge_client::bridge64_set_speed(factor);
     let b = bridge_client::bridge32_set_speed(factor);
-    a || b
+    let c = bridge_client::bridgearm64_set_speed(factor);
+    a || b || c
 }
 
 #[tauri::command(async)]
@@ -277,6 +288,10 @@ async fn bridge_inject(pid: u32, arch: String) -> bool {
         let ok = bridge_client::bridge32_inject(pid);
         bridge_client::bridge32_enable(pid);
         ok
+    } else if arch == "arm64" {
+        let ok = bridge_client::bridgearm64_inject(pid);
+        bridge_client::bridgearm64_enable(pid);
+        ok
     } else {
         let ok = bridge_client::bridge64_inject(pid);
         bridge_client::bridge64_enable(pid);
@@ -288,6 +303,8 @@ async fn bridge_inject(pid: u32, arch: String) -> bool {
 async fn bridge_enable(pid: u32, arch: String) -> bool {
     if arch == "x86" {
         bridge_client::bridge32_enable(pid)
+    } else if arch == "arm64" {
+        bridge_client::bridgearm64_enable(pid)
     } else {
         bridge_client::bridge64_enable(pid)
     }
@@ -297,6 +314,8 @@ async fn bridge_enable(pid: u32, arch: String) -> bool {
 async fn bridge_disable(pid: u32, arch: String) -> bool {
     if arch == "x86" {
         bridge_client::bridge32_disable(pid)
+    } else if arch == "arm64" {
+        bridge_client::bridgearm64_disable(pid)
     } else {
         bridge_client::bridge64_disable(pid)
     }
@@ -308,6 +327,8 @@ async fn bridge_disable(pid: u32, arch: String) -> bool {
 async fn bridge_get_status(pid: u32, arch: String) -> Option<bool> {
     if arch == "x86" {
         bridge_client::bridge32_get_status(pid)
+    } else if arch == "arm64" {
+        bridge_client::bridgearm64_get_status(pid)
     } else {
         bridge_client::bridge64_get_status(pid)
     }
@@ -383,6 +404,7 @@ pub fn run() -> Result<(), String> {
             get_process_modules,
             bridge64_health,
             bridge32_health,
+            bridgearm64_health,
             bridge_set_speed,
             bridge_get_speed,
             get_system_stats,

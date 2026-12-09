@@ -1,5 +1,5 @@
-//! Named-pipe client for communicating with bridge64.exe / bridge32.exe /
-//! bridgearm64.exe.
+//! Named-pipe client for communicating with bridge64.exe / bridge32.exe.
+//! bridgearm64.exe serves native ARM64 targets on Windows on ARM.
 //! Uses persistent pipe connections — one HANDLE cached per pipe, reused
 //! across commands. Reconnects automatically if the pipe breaks.
 
@@ -212,18 +212,8 @@ pub fn bridgearm64_set_speed(factor: f64) -> bool {
     pipe_command(PIPE_ARM64, &format!("SETSPEED {factor}")).map(|r| r.starts_with("OK")).unwrap_or(false)
 }
 
-/// Get speed factor from bridgearm64.
-pub fn bridgearm64_get_speed() -> Option<f64> {
-    pipe_command(PIPE_ARM64, "GETSPEED").and_then(|r| r.strip_prefix("OK ").and_then(|s| s.parse().ok()))
-}
-
 pub fn bridgearm64_inject(pid: u32) -> bool {
     pipe_command(PIPE_ARM64, &format!("INJECT {pid}")).map(|r| r == "OK").unwrap_or(false)
-}
-
-#[allow(dead_code)]
-pub fn bridgearm64_eject(pid: u32) -> bool {
-    pipe_command(PIPE_ARM64, &format!("EJECT {pid}")).map(|r| r == "OK").unwrap_or(false)
 }
 
 pub fn bridgearm64_enable(pid: u32) -> bool {
