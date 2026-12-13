@@ -13,7 +13,10 @@ if(MSVC)
 endif()
 
 # 判断 32 位还是 64 位
-if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+# ARM64: ARM64EC's compiler architecture ID is ARM64EC, so it does not match.
+if(CMAKE_C_COMPILER_ARCHITECTURE_ID STREQUAL "ARM64")
+    set(ARCH_SUFFIX "arm64")
+elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
     set(ARCH_SUFFIX "64")
 elseif(CMAKE_SIZEOF_VOID_P EQUAL 4)
     set(ARCH_SUFFIX "32")

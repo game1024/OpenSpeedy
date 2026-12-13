@@ -46,6 +46,8 @@ function App() {
   const [platformVersion, setPlatformVersion] = useState("");
   const [b64, setB64] = useState<boolean | null>(null);
   const [b32, setB32] = useState<boolean | null>(null);
+  // bridgearm64: shown only on ARM64 builds, or once it reports healthy.
+  const [bArm, setBArm] = useState<boolean | null>(null);
   const [gpuName, setGpuName] = useState("");
   const [gpuUsedMb, setGpuUsedMb] = useState(0);
   const [gpuTotalMb, setGpuTotalMb] = useState(0);
@@ -126,12 +128,13 @@ function App() {
 
   useInterval(async () => {
     try {
-      const [ok64, ok32] = await Promise.all([
+      const [ok64, ok32, okArm] = await Promise.all([
         invoke<boolean>("bridge64_health").catch(() => false),
         invoke<boolean>("bridge32_health").catch(() => false),
+        invoke<boolean>("bridgearm64_health").catch(() => false),
       ]);
-      setB64(ok64); setB32(ok32);
-    } catch { setB64(false); setB32(false); }
+      setB64(ok64); setB32(ok32); setBArm(okArm);
+    } catch { setB64(false); setB32(false); setBArm(false); }
   }, 5000);
 
   // Initial fetch
@@ -155,6 +158,7 @@ function App() {
     listen<{ arch: string; ok: boolean }>("bridge-ready", event => {
       if (event.payload.arch === "x64") setB64(event.payload.ok);
       else if (event.payload.arch === "x86") setB32(event.payload.ok);
+      else if (event.payload.arch === "arm64") setBArm(event.payload.ok);
     }).then(unlisten => {
       if (dead) unlisten();
       else stop = unlisten;
@@ -181,6 +185,7 @@ function App() {
             <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, px: 1, pb: 0.5 }}>
               <BridgeChip ok={b64} label="B64" />
               <BridgeChip ok={b32} label="B32" />
+              {(platformArch === "aarch64" || bArm === true) && <BridgeChip ok={bArm} label="B-ARM" />}
             </Box>
 
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", pb: 1 }}>

@@ -123,8 +123,12 @@ fn is_process_64bit(pid: u32) -> bool {
 const OWN_SPEEDPATCH: &str = "speedpatch64.dll";
 #[cfg(target_arch = "x86")]
 const OWN_SPEEDPATCH: &str = "speedpatch32.dll";
+#[cfg(target_arch = "aarch64")]
+const OWN_SPEEDPATCH: &str = "speedpatcharm64.dll";
 
 fn speedpatch_dll(is64: bool) -> &'static str {
+    // bridgearm64 serves only native ARM64 targets.
+    if cfg!(target_arch = "aarch64") { return OWN_SPEEDPATCH; }
     if is64 { "speedpatch64.dll" } else { "speedpatch32.dll" }
 }
 
@@ -425,6 +429,8 @@ fn write_resp(h_pipe: HANDLE, msg: &str) {
 const PIPE_NAME: &str = r"\\.\pipe\OpenSpeedyBridge64";
 #[cfg(target_arch = "x86")]
 const PIPE_NAME: &str = r"\\.\pipe\OpenSpeedyBridge32";
+#[cfg(target_arch = "aarch64")]
+const PIPE_NAME: &str = r"\\.\pipe\OpenSpeedyBridgeArm64";
 
 fn pipe_server() {
     loop {

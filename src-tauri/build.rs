@@ -109,6 +109,12 @@ fn build_project(
             build_cmake_crate(manifest_dir, profile, project_dir, bin_prefix, "32", file_ext);
             build_cmake_command(manifest_dir, profile, project_dir, "x64", bin_prefix, "64", file_ext, build_subdir);
         }
+        // ARM64: native DLL for ARM64 games, x64/x86 DLLs for emulated games.
+        "aarch64" => {
+            build_cmake_crate(manifest_dir, profile, project_dir, bin_prefix, "arm64", file_ext);
+            build_cmake_command(manifest_dir, profile, project_dir, "x64", bin_prefix, "64", file_ext, build_subdir);
+            build_cmake_command(manifest_dir, profile, project_dir, "Win32", bin_prefix, "32", file_ext, build_subdir);
+        }
         _ => unreachable!(),
     }
 }
@@ -146,15 +152,26 @@ fn cargo_build_bridge(bridge_dir: &PathBuf, profile: &str, target: Option<&str>)
 }
 
 /// Build Rust bridge for host arch (→ bridge64.exe) and optionally i686 (→ bridge32.exe).
-fn build_rust_bridge(manifest_dir: &PathBuf, profile: &str) {
+/// ARM64 app builds also produce bridgearm64.exe.
+fn build_rust_bridge(manifest_dir: &PathBuf, profile: &str, target_arch: &str) {
     let bridge_dir = manifest_dir.join("../src-bridge");
     let prof_dir = profile_dir(manifest_dir, profile);
 
     // --- 64-bit (host arch) ---
-    if let Some((_, src)) = cargo_build_bridge(&bridge_dir, profile, None) {
+    // Explicit x86_64 target: on an ARM64 host the default target is aarch64.
+    if let Some((_, src)) = cargo_build_bridge(&bridge_dir, profile, Some("x86_64-pc-windows-msvc")) {
         let dst = prof_dir.join("bridge64.exe");
         std::fs::copy(&src, &dst).unwrap_or_else(|e| panic!("copy {} -> {} failed: {}", src.display(), dst.display(), e));
         println!("cargo:info=  -> {}", dst.display());
+    }
+
+    // --- ARM64 (native ARM64 games) ---
+    if target_arch == "aarch64" {
+        if let Some((_, src)) = cargo_build_bridge(&bridge_dir, profile, Some("aarch64-pc-windows-msvc")) {
+            let dst = prof_dir.join("bridgearm64.exe");
+            std::fs::copy(&src, &dst).unwrap_or_else(|e| panic!("copy {} -> {} failed: {}", src.display(), dst.display(), e));
+            println!("cargo:info=  -> {}", dst.display());
+        }
     }
 
     // --- 32-bit (cross-compile if i686 target installed) ---
@@ -179,9 +196,9 @@ fn main() {
     let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap();
 
     match target_arch.as_str() {
-        "x86" | "x86_64" => {}
+        "x86" | "x86_64" | "aarch64" => {}
         _ => {
-            println!("cargo:warning=speedpatch/bridge only support x86/x86_64 Windows");
+            println!("cargo:warning=speedpatch/bridge only support x86/x86_64/aarch64 Windows");
             tauri_build::build();
             return;
         }
@@ -195,7 +212,7 @@ fn main() {
         "../src-bridge/speedpatch", "speedpatch", "dll", "speedpatch-build");
 
     // --- bridge EXEs (Rust / cargo) ---
-    build_rust_bridge(&manifest_dir, &profile);
+    build_rust_bridge(&manifest_dir, &profile, target_arch.as_str());
 
     println!("cargo:rustc-env=SPEEDPATCH_DLL_32=speedpatch32.dll");
     println!("cargo:rustc-env=SPEEDPATCH_DLL_64=speedpatch64.dll");
@@ -208,7 +225,7 @@ fn main() {
     let bin_dir = manifest_dir.join("binaries");
     let _ = std::fs::create_dir_all(&bin_dir);
     let prof_dir = profile_dir(&manifest_dir, &profile);
-    for name in &["speedpatch32.dll", "speedpatch64.dll", "bridge32.exe", "bridge64.exe"] {
+    for name in &["speedpatch32.dll", "speedpatch64.dll", "speedpatcharm64.dll", "bridge32.exe", "bridge64.exe", "bridgearm64.exe"] {
         let src = prof_dir.join(name);
         if src.exists() {
             let dst = bin_dir.join(name);

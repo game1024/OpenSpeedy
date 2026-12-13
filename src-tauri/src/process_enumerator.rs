@@ -24,6 +24,8 @@ use windows::Win32::System::Threading::{
     IsWow64Process, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
+use windows::Win32::System::Threading::{GetProcessInformation, ProcessMachineTypeInfo, PROCESS_MACHINE_INFORMATION};
+use windows::Win32::System::SystemInformation::IMAGE_FILE_MACHINE_ARM64;
 use windows::Win32::Security::{
     GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
 };
@@ -699,11 +701,19 @@ fn detect_arch(pid: u32) -> String {
 
     let mut is_wow64 = windows::Win32::Foundation::BOOL::default();
     let result = unsafe { IsWow64Process(handle, &mut is_wow64) };
+    // IsWow64Process cannot tell x64 from native ARM64 on Windows on ARM.
+    let mut info = PROCESS_MACHINE_INFORMATION::default();
+    let size = std::mem::size_of_val(&info) as u32;
+    let arm64 = unsafe { GetProcessInformation(handle, ProcessMachineTypeInfo, &mut info as *mut _ as _, size) }
+        .is_ok()
+        && info.ProcessMachine == IMAGE_FILE_MACHINE_ARM64;
 
     let _ = unsafe { CloseHandle(handle) };
 
     if result.is_ok() && is_wow64.as_bool() {
         "x86".to_string()
+    } else if arm64 {
+        "arm64".to_string()
     } else {
         "x64".to_string()
     }

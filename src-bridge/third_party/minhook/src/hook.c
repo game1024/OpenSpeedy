@@ -173,7 +173,7 @@ static DWORD_PTR FindOldIP(PHOOK_ENTRY pHook, DWORD_PTR ip)
             return (DWORD_PTR)pHook->pTarget + pHook->oldIPs[i];
     }
 
-#if defined(_M_X64) || defined(__x86_64__)
+#if defined(_M_X64) || defined(__x86_64__) || defined(MH_ARCH_ARM64)
     // Check relay function.
     if (ip == (DWORD_PTR)pHook->pDetour)
         return (DWORD_PTR)pHook->pTarget;
@@ -204,6 +204,9 @@ static VOID ProcessThreadIPs(HANDLE hThread, UINT pos, UINT action)
     CONTEXT c;
 #if defined(_M_X64) || defined(__x86_64__)
     DWORD64 *pIP = &c.Rip;
+#elif defined(MH_ARCH_ARM64)
+    // ARM64: CONTEXT_CONTROL includes Pc.
+    DWORD64 *pIP = &c.Pc;
 #else
     DWORD   *pIP = &c.Eip;
 #endif
@@ -390,6 +393,44 @@ static VOID Unfreeze(PFROZEN_THREADS pThreads)
 }
 
 //-------------------------------------------------------------------------
+#if defined(MH_ARCH_ARM64)
+// ARM64: the patch is one 4-byte `B relay` (or the original instruction on
+// disable), written with a single aligned 32-bit interlocked store so other
+// cores observe either the old or the new instruction, never a mix.
+static MH_STATUS EnableHookLL(UINT pos, BOOL enable)
+{
+    PHOOK_ENTRY pHook = &g_hooks.pItems[pos];
+    DWORD  oldProtect;
+    LPBYTE pPatchTarget = (LPBYTE)pHook->pTarget;
+    UINT32 insn;
+
+    if (!VirtualProtect(pPatchTarget, ARM64_PATCH_SIZE, PAGE_EXECUTE_READWRITE, &oldProtect))
+        return MH_ERROR_MEMORY_PROTECT;
+
+    if (enable)
+    {
+        // B <relay>; reachability (+-128MB) was verified in CreateTrampolineFunction.
+        INT64 off = (INT64)((ULONG_PTR)pHook->pDetour - (ULONG_PTR)pPatchTarget);
+        insn = 0x14000000U | ((UINT32)(off >> 2) & 0x03FFFFFFU);
+    }
+    else
+    {
+        memcpy(&insn, pHook->backup, sizeof(insn));
+    }
+
+    InterlockedExchange((volatile LONG *)pPatchTarget, (LONG)insn);
+
+    VirtualProtect(pPatchTarget, ARM64_PATCH_SIZE, oldProtect, &oldProtect);
+
+    // Required on ARM64: instruction and data caches are not coherent.
+    FlushInstructionCache(GetCurrentProcess(), pPatchTarget, ARM64_PATCH_SIZE);
+
+    pHook->isEnabled   = enable;
+    pHook->queueEnable = enable;
+
+    return MH_OK;
+}
+#else
 static MH_STATUS EnableHookLL(UINT pos, BOOL enable)
 {
     PHOOK_ENTRY pHook = &g_hooks.pItems[pos];
@@ -437,6 +478,7 @@ static MH_STATUS EnableHookLL(UINT pos, BOOL enable)
 
     return MH_OK;
 }
+#endif // MH_ARCH_ARM64
 
 //-------------------------------------------------------------------------
 static MH_STATUS EnableAllHooksLL(BOOL enable)
@@ -603,7 +645,7 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID *ppOrigina
                         if (pHook != NULL)
                         {
                             pHook->pTarget     = ct.pTarget;
-#if defined(_M_X64) || defined(__x86_64__)
+#if defined(_M_X64) || defined(__x86_64__) || defined(MH_ARCH_ARM64)
                             pHook->pDetour     = ct.pRelay;
 #else
                             pHook->pDetour     = ct.pDetour;
@@ -618,6 +660,10 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID *ppOrigina
 
                             // Back up the target function.
 
+#if defined(MH_ARCH_ARM64)
+                            // ARM64: only the first 4-byte instruction is patched.
+                            memcpy(pHook->backup, pTarget, ARM64_PATCH_SIZE);
+#else
                             if (ct.patchAbove)
                             {
                                 memcpy(
@@ -629,6 +675,7 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID *ppOrigina
                             {
                                 memcpy(pHook->backup, pTarget, sizeof(JMP_REL));
                             }
+#endif
 
                             if (ppOriginal != NULL)
                                 *ppOriginal = pHook->pTrampoline;

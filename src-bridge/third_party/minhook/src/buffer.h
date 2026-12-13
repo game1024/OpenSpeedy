@@ -28,8 +28,19 @@
 
 #pragma once
 
+// Native (non-EC) ARM64 backend selector, used by every MinHook source file.
+#if (defined(_M_ARM64) || defined(__aarch64__)) && !defined(_M_ARM64EC) && !defined(__arm64ec__)
+    #ifndef MH_ARCH_ARM64
+        #define MH_ARCH_ARM64 1
+    #endif
+#endif
+
 // Size of each memory slot.
 #if defined(_M_X64) || defined(__x86_64__)
+    #define MEMORY_SLOT_SIZE 64
+#elif defined(MH_ARCH_ARM64)
+    // ARM64: 48-byte trampoline (relocated first instruction + absolute jump
+    // back + literal pool) followed by a 16-byte relay.
     #define MEMORY_SLOT_SIZE 64
 #else
     #define MEMORY_SLOT_SIZE 32
