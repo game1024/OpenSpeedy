@@ -28,6 +28,7 @@ import { useSettings } from "../hooks/useSettings";
 import { shortcutLabel, shortcutRegistered, syncShortcuts, useShortcut } from "../hooks/useShortcut";
 import { useSnackbar } from "../contexts/SnackbarContext";
 import { reportError } from "../utils/frontendLog";
+import { addAcceleratedNames } from "../store/process";
 import type { SettingsState } from "../store/settings";
 import { loadShortcutProfiles, saveShortcutProfiles } from "../store/settings";
 import {
@@ -264,19 +265,8 @@ export default function SettingsManager() {
     setProfiles(next);
     setSelectedId(select);
     await saveShortcutProfiles(next);
+    if (added.length) await addAcceleratedNames(added);
     await syncShortcuts();
-    await enableRunning(added);
-  }
-
-  /** Turn matching processes on once. Does not remember the name, so the switch can be turned off later. */
-  async function enableRunning(names: string[]) {
-    if (names.length === 0) return;
-    const wanted = new Set(names.map(exeKey));
-    const list = await invoke<{ pid: number; name: string; arch: string }[]>("get_process_list_fast").catch(() => []);
-    for (const proc of list) {
-      if (!wanted.has(exeKey(proc.name))) continue;
-      invoke("bridge_inject", { pid: proc.pid, arch: proc.arch }).catch(() => {});
-    }
   }
 
   async function saveSlot(slot: ShortcutSlot, value: string) {
