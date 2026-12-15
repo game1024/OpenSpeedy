@@ -1,6 +1,7 @@
 import { Store } from "@tauri-apps/plugin-store";
 
 let _store: Store | null = null;
+let pendingWrite = Promise.resolve();
 
 async function getStore() {
   if (!_store) _store = await Store.load("process.json");
@@ -14,26 +15,35 @@ export async function getAcceleratedNames(): Promise<string[]> {
   return names ?? [];
 }
 
-/** Add a process name to the acceleration list. */
-export async function addAcceleratedName(name: string) {
-  const store = await getStore();
-  const names = await getAcceleratedNames();
-  if (!names.includes(name)) {
-    names.push(name);
-    await store.set("names", names);
+function updateAcceleratedNames(update: (names: string[]) => string[]) {
+  const write = pendingWrite.then(async () => {
+    const store = await getStore();
+    const names = await getAcceleratedNames();
+    const next = update(names);
+    if (next === names) return;
+    await store.set("names", next);
     await store.save();
-  }
+  });
+  pendingWrite = write.catch(() => {});
+  return write;
+}
+
+/** Remember process names for the next time they start. */
+export function addAcceleratedNames(names: readonly string[]) {
+  return updateAcceleratedNames(current => {
+    const existing = new Set(current.map(name => name.toLowerCase()));
+    const added = [...new Set(names.map(name => name.toLowerCase()))].filter(name => !existing.has(name));
+    return added.length ? [...current, ...added] : current;
+  });
 }
 
 /** Remove a process name from the acceleration list. Comparison ignores case. */
-export async function removeAcceleratedName(name: string) {
-  const store = await getStore();
-  const names = await getAcceleratedNames();
+export function removeAcceleratedName(name: string) {
   const key = name.trim().toLowerCase();
-  const next = names.filter(item => item.trim().toLowerCase() !== key);
-  if (next.length === names.length) return;
-  await store.set("names", next);
-  await store.save();
+  return updateAcceleratedNames(names => {
+    const next = names.filter(item => item.trim().toLowerCase() !== key);
+    return next.length === names.length ? names : next;
+  });
 }
 
 /** Check if a process name is in the acceleration list. */
@@ -43,8 +53,6 @@ export async function isAcceleratedName(name: string): Promise<boolean> {
 }
 
 /** Replace the entire list. */
-export async function setAcceleratedNames(names: string[]) {
-  const store = await getStore();
-  await store.set("names", names);
-  await store.save();
+export function setAcceleratedNames(names: string[]) {
+  return updateAcceleratedNames(() => names);
 }

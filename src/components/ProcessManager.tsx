@@ -17,7 +17,7 @@ import SpeedPanel from "./SpeedPanel";
 import ProcessDetail from "./ProcessDetail";
 import { useSettings, useSpeed } from "../hooks/useSettings";
 import { useSnackbar } from "../contexts/SnackbarContext";
-import { getAcceleratedNames, addAcceleratedName, removeAcceleratedName } from "../store/process";
+import { getAcceleratedNames, addAcceleratedNames, removeAcceleratedName } from "../store/process";
 import { withoutHiddenProcesses } from "../utils/processFilter";
 
 // ── Types & constants ────────────────────────────────────────────────────
@@ -449,7 +449,7 @@ export default function ProcessManager() {
     const group = nameGroups.get(name.toLowerCase());
     if (!group) return;
     if (!group.anyEnabled) {
-      addAcceleratedName(name);
+      addAcceleratedNames([name]);
       for (const pid of group.pids) inflight.current.add(pid);
       for (const pid of group.pids) {
         setSpeedMap(prev => { const n = new Map(prev); n.set(pid, { injected: true, enabled: true, arch: group.arch }); return n; });
