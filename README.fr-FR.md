@@ -80,7 +80,8 @@
   <a href="https://github.com/game1024/OpenSpeedy/blob/master/README.nl-NL.md">Nederlands</a> |
   <a href="https://github.com/game1024/OpenSpeedy/blob/master/README.hi-IN.md">हिन्दी</a> |
   <a href="https://github.com/game1024/OpenSpeedy/blob/master/README.zh-TW.md">繁體中文</a> |
-  <a href="https://github.com/game1024/OpenSpeedy/blob/master/README.md">简体中文</a>
+  <a href="https://github.com/game1024/OpenSpeedy/blob/master/README.md">简体中文</a> |
+  <a href="https://github.com/game1024/OpenSpeedy/blob/master/README.ar-EG.md">العربية</a>
 </p>
 
 
