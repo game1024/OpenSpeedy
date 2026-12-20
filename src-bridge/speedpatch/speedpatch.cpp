@@ -213,7 +213,12 @@ VOID GetProcessFileMapName(DWORD processId, WCHAR* buf, DWORD bufSize)
     wsprintfW(buf, L"OpenSpeedy.%lu", processId);
 }
 
-double SpeedFactor()
+// Set when the Unity path below drives the game speed via Time.timeScale.
+// The OS time hooks must then stay at 1x or the game clock would be scaled
+// twice (Time.timeScale multiplies Unity's already-scaled time).
+static std::atomic<bool> unityTimeScaleActive(false);
+
+double RawSpeedFactor()
 {
     if (SP_IsEnabled())
     {
@@ -223,6 +228,15 @@ double SpeedFactor()
     {
         return 1.0;
     }
+}
+
+double SpeedFactor()
+{
+    if (unityTimeScaleActive.load(std::memory_order_relaxed))
+    {
+        return 1.0;
+    }
+    return RawSpeedFactor();
 }
 
 typedef DWORD (WINAPI* SLEEPEX) (DWORD, BOOL);
@@ -586,6 +600,288 @@ static T ResolveSystemProc(const wchar_t* moduleName, const char* procName, T fa
     return fallback;
 }
 
+// ---------------------------------------------------------------------------
+// Unity (Mono) support
+//
+// Unity 2020.2+ on D3D11/D3D12 with a working V-Sync derives Time.deltaTime
+// from DXGI frame presentation timestamps, bypassing the OS time APIs above.
+// Like Cheat Engine's Mono speedhack, scale UnityEngine.Time.timeScale instead:
+// hook Time.set_timeScale so the game's own values (including 0 while paused)
+// are multiplied by our factor, and invoke it through the Mono runtime when
+// the factor changes.
+// ---------------------------------------------------------------------------
+
+typedef void* MonoDomain;
+typedef void* MonoAssembly;
+typedef void* MonoImage;
+typedef void* MonoClass;
+typedef void* MonoMethod;
+typedef void* MonoObject;
+
+typedef MonoDomain* (*MonoGetRootDomainFn)(void);
+typedef void* (*MonoThreadAttachFn)(MonoDomain*);
+typedef void (*MonoAssemblyForeachCallback)(MonoAssembly*, void*);
+typedef void (*MonoAssemblyForeachFn)(MonoAssemblyForeachCallback, void*);
+typedef MonoImage* (*MonoAssemblyGetImageFn)(MonoAssembly*);
+typedef MonoClass* (*MonoClassFromNameFn)(MonoImage*, const char*, const char*);
+typedef MonoMethod* (*MonoClassGetMethodFromNameFn)(MonoClass*, const char*, int);
+typedef void* (*MonoCompileMethodFn)(MonoMethod*);
+typedef MonoObject* (*MonoRuntimeInvokeFn)(MonoMethod*, void*, void**, MonoObject**);
+typedef void* (*MonoObjectUnboxFn)(MonoObject*);
+
+struct MonoApi
+{
+    MonoGetRootDomainFn getRootDomain = NULL;
+    MonoThreadAttachFn threadAttach = NULL;
+    MonoAssemblyForeachFn assemblyForeach = NULL;
+    MonoAssemblyGetImageFn assemblyGetImage = NULL;
+    MonoClassFromNameFn classFromName = NULL;
+    MonoClassGetMethodFromNameFn classGetMethodFromName = NULL;
+    MonoCompileMethodFn compileMethod = NULL;
+    MonoRuntimeInvokeFn runtimeInvoke = NULL;
+    MonoObjectUnboxFn objectUnbox = NULL;
+};
+
+static MonoApi s_monoApi;
+static MonoMethod* s_unitySetTimeScaleMethod = NULL;
+static MonoMethod* s_unityGetTimeScaleMethod = NULL;
+
+typedef void (WINAPI* UNITYSETTIMESCALE) (float);
+
+static UNITYSETTIMESCALE Real_UnitySetTimeScale = NULL;
+static std::atomic<float> unityBaseTimeScale(1.0f);
+static std::atomic<float> unityLastAppliedTimeScale(1.0f);
+static thread_local bool unityInternalSetTimeScale = false;
+
+static void WINAPI Hook_UnitySetTimeScale(float value)
+{
+    if (Real_UnitySetTimeScale == NULL)
+    {
+        return;
+    }
+    if (unityInternalSetTimeScale)
+    {
+        Real_UnitySetTimeScale(value);
+        return;
+    }
+    unityBaseTimeScale.store(value);
+    float scaled = static_cast<float>(value * RawSpeedFactor());
+    unityLastAppliedTimeScale.store(scaled);
+    Real_UnitySetTimeScale(scaled);
+}
+
+static HMODULE FindMonoModule()
+{
+    static const wchar_t* const names[] = {
+        L"mono-2.0-bdwgc.dll",
+        L"mono-2.0-boehm.dll",
+        L"mono-2.0-sgen.dll",
+        L"mono.dll",
+        L"monosgen-2.0.dll",
+    };
+    for (const wchar_t* name : names)
+    {
+        HMODULE module = GetModuleHandleW(name);
+        if (module != NULL &&
+            GetProcAddress(module, "mono_thread_attach") != NULL &&
+            GetProcAddress(module, "mono_get_root_domain") != NULL)
+        {
+            return module;
+        }
+    }
+    return NULL;
+}
+
+static bool ResolveMonoApi(HMODULE module)
+{
+    s_monoApi.getRootDomain = reinterpret_cast<MonoGetRootDomainFn>(GetProcAddress(module, "mono_get_root_domain"));
+    s_monoApi.threadAttach = reinterpret_cast<MonoThreadAttachFn>(GetProcAddress(module, "mono_thread_attach"));
+    s_monoApi.assemblyForeach = reinterpret_cast<MonoAssemblyForeachFn>(GetProcAddress(module, "mono_assembly_foreach"));
+    s_monoApi.assemblyGetImage = reinterpret_cast<MonoAssemblyGetImageFn>(GetProcAddress(module, "mono_assembly_get_image"));
+    s_monoApi.classFromName = reinterpret_cast<MonoClassFromNameFn>(GetProcAddress(module, "mono_class_from_name"));
+    s_monoApi.classGetMethodFromName = reinterpret_cast<MonoClassGetMethodFromNameFn>(GetProcAddress(module, "mono_class_get_method_from_name"));
+    s_monoApi.compileMethod = reinterpret_cast<MonoCompileMethodFn>(GetProcAddress(module, "mono_compile_method"));
+    s_monoApi.runtimeInvoke = reinterpret_cast<MonoRuntimeInvokeFn>(GetProcAddress(module, "mono_runtime_invoke"));
+    s_monoApi.objectUnbox = reinterpret_cast<MonoObjectUnboxFn>(GetProcAddress(module, "mono_object_unbox"));
+    return s_monoApi.getRootDomain != NULL &&
+           s_monoApi.threadAttach != NULL &&
+           s_monoApi.assemblyForeach != NULL &&
+           s_monoApi.assemblyGetImage != NULL &&
+           s_monoApi.classFromName != NULL &&
+           s_monoApi.classGetMethodFromName != NULL &&
+           s_monoApi.compileMethod != NULL &&
+           s_monoApi.runtimeInvoke != NULL &&
+           s_monoApi.objectUnbox != NULL;
+}
+
+struct TimeClassSearch
+{
+    MonoClass* timeClass;
+};
+
+static void FindTimeClassCallback(MonoAssembly* assembly, void* userData)
+{
+    TimeClassSearch* search = reinterpret_cast<TimeClassSearch*>(userData);
+    if (search->timeClass != NULL)
+    {
+        return;
+    }
+    MonoImage* image = s_monoApi.assemblyGetImage(assembly);
+    if (image == NULL)
+    {
+        return;
+    }
+    MonoClass* klass = s_monoApi.classFromName(image, "UnityEngine", "Time");
+    if (klass != NULL)
+    {
+        search->timeClass = klass;
+    }
+}
+
+static void ApplyUnityTimeScale(float target)
+{
+    if (s_unitySetTimeScaleMethod == NULL || s_monoApi.runtimeInvoke == NULL)
+    {
+        return;
+    }
+    unityInternalSetTimeScale = true;
+    float value = target;
+    void* args[1] = { &value };
+    MonoObject* exc = NULL;
+    s_monoApi.runtimeInvoke(s_unitySetTimeScaleMethod, NULL, args, &exc);
+    unityInternalSetTimeScale = false;
+    unityLastAppliedTimeScale.store(target);
+}
+
+static BOOL InstallUnityHook(LPVOID target, LPVOID detour, LPVOID* original)
+{
+    MH_STATUS status = MH_CreateHook(target, detour, original);
+    if (status != MH_OK)
+    {
+        char buf[160];
+        wsprintfA(buf, "[speedpatch] Unity set_timeScale MH_CreateHook failed (status %d)\n", (int)status);
+        OutputDebugStringA(buf);
+        return FALSE;
+    }
+    status = MH_EnableHook(target);
+    if (status != MH_OK)
+    {
+        char buf[160];
+        wsprintfA(buf, "[speedpatch] Unity set_timeScale MH_EnableHook failed (status %d)\n", (int)status);
+        OutputDebugStringA(buf);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static bool TryInitUnity()
+{
+#if defined(_M_IX86) || defined(__i386__)
+    // 32-bit Mono JIT uses its own argument passing convention; keep the
+    // Unity timeScale path for 64-bit targets only.
+    return false;
+#else
+    HMODULE mono = FindMonoModule();
+    if (mono == NULL)
+    {
+        return false;
+    }
+    if (!ResolveMonoApi(mono))
+    {
+        return false;
+    }
+    MonoDomain* root = s_monoApi.getRootDomain();
+    if (root == NULL)
+    {
+        return false;
+    }
+    s_monoApi.threadAttach(root);
+
+    TimeClassSearch search = { NULL };
+    s_monoApi.assemblyForeach(&FindTimeClassCallback, &search);
+    if (search.timeClass == NULL)
+    {
+        return false;
+    }
+
+    s_unityGetTimeScaleMethod = s_monoApi.classGetMethodFromName(search.timeClass, "get_timeScale", 0);
+    MonoMethod* setMethod = s_monoApi.classGetMethodFromName(search.timeClass, "set_timeScale", 1);
+    if (setMethod == NULL)
+    {
+        return false;
+    }
+
+    void* code = s_monoApi.compileMethod(setMethod);
+    if (code == NULL)
+    {
+        return false;
+    }
+
+    float base = 1.0f;
+    if (s_unityGetTimeScaleMethod != NULL)
+    {
+        MonoObject* exc = NULL;
+        MonoObject* result = s_monoApi.runtimeInvoke(s_unityGetTimeScaleMethod, NULL, NULL, &exc);
+        if (result != NULL && exc == NULL)
+        {
+            float* value = reinterpret_cast<float*>(s_monoApi.objectUnbox(result));
+            if (value != NULL)
+            {
+                base = *value;
+            }
+        }
+    }
+    unityBaseTimeScale.store(base);
+    unityLastAppliedTimeScale.store(base);
+
+    if (!InstallUnityHook(reinterpret_cast<LPVOID>(code),
+                          reinterpret_cast<LPVOID>(&Hook_UnitySetTimeScale),
+                          reinterpret_cast<LPVOID*>(&Real_UnitySetTimeScale)))
+    {
+        return false;
+    }
+    s_unitySetTimeScaleMethod = setMethod;
+
+    float target = static_cast<float>(base * RawSpeedFactor());
+    if (target != base)
+    {
+        ApplyUnityTimeScale(target);
+    }
+    unityTimeScaleActive.store(true);
+    return true;
+#endif
+}
+
+static DWORD WINAPI UnityTimeScaleThread(LPVOID)
+{
+    bool ready = false;
+    for (int attempt = 0; attempt < 30 && !ready; ++attempt)
+    {
+        // Before the Unity path takes over, the Sleep hook divides this
+        // timeout by the active factor; scale it back so the retry window
+        // stays about 3 seconds of real time even at high multipliers.
+        double f = RawSpeedFactor();
+        if (f < 0.1) f = 0.1;
+        if (f > 100.0) f = 100.0;
+        Sleep(static_cast<DWORD>(100.0 * f));
+        ready = TryInitUnity();
+    }
+    if (!ready)
+    {
+        return 0;
+    }
+    for (;;)
+    {
+        Sleep(20);
+        float target = unityBaseTimeScale.load() * static_cast<float>(RawSpeedFactor());
+        if (target != unityLastAppliedTimeScale.load())
+        {
+            ApplyUnityTimeScale(target);
+        }
+    }
+    return 0;
+}
+
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserved)
 {
     FILETIME now = { 0 };
@@ -696,6 +992,16 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
                     L"kernelbase.dll", "GetSystemTimePreciseAsFileTime", &GetSystemTimePreciseAsFileTime),
                 &Hook_GetSystemTimePreciseAsFileTime, reinterpret_cast<LPVOID*> (&Real_GetSystemTimePreciseAsFileTime));
 
+        // Unity games with a working V-Sync take Time.deltaTime from DXGI
+        // presentation timestamps. Mono runtime calls are not safe under the
+        // loader lock, so look for UnityEngine.Time on a worker thread.
+        {
+            HANDLE unityThread = CreateThread(NULL, 0, UnityTimeScaleThread, NULL, 0, NULL);
+            if (unityThread != NULL)
+            {
+                CloseHandle(unityThread);
+            }
+        }
 
         break;
     case DLL_THREAD_ATTACH:
@@ -725,6 +1031,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             MH_UNHOOK(Real_QueryPerformanceCounter);
             MH_UNHOOK(Real_GetSystemTimeAsFileTime);
             MH_UNHOOK(Real_GetSystemTimePreciseAsFileTime);
+            MH_UNHOOK(Real_UnitySetTimeScale);
         }
         // Wait for All threads to finish detour api
         Sleep(1000);
