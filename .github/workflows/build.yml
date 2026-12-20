@@ -10,11 +10,10 @@ jobs:
       matrix:
         arch: [x64, arm64]
 
-    # Only the x64 artifacts are sent to signing.
     outputs:
+      # Both legs read the version from the same tauri.conf.json, so whichever
+      # matrix leg finishes last produces the same value.
       version: ${{ steps.version.outputs.version }}
-      msi-artifact-id: ${{ matrix.arch == 'x64' && steps.upload-unsigned-msi.outputs.artifact-id || '' }}
-      portable-artifact-id: ${{ matrix.arch == 'x64' && steps.upload-unsigned-portable.outputs.artifact-id || '' }}
 
     steps:
       - name: Checkout
@@ -79,6 +78,34 @@ jobs:
     environment: production
 
     steps:
+      # The build job is a matrix, so `needs.build.outputs` only exposes one
+      # leg's artifact ids (the last to finish). Look the unsigned artifacts
+      # up by name instead — both legs upload deterministic names.
+      - name: Find unsigned artifacts
+        id: artifacts
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const version = '${{ needs.build.outputs.version }}';
+            const artifacts = await github.paginate(
+              github.rest.actions.listWorkflowRunArtifacts,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                run_id: context.runId,
+                per_page: 100,
+              },
+            );
+            const find = (name) => {
+              const artifact = artifacts.find((a) => a.name === name);
+              if (!artifact) throw new Error(`unsigned artifact not found: ${name}`);
+              return artifact.id;
+            };
+            core.setOutput('x64-msi-id', find(`OpenSpeedy-${version}-msi-unsigned`));
+            core.setOutput('x64-portable-id', find(`OpenSpeedy-${version}-portable-unsigned`));
+            core.setOutput('arm64-msi-id', find(`OpenSpeedy-${version}-arm64-msi-unsigned`));
+            core.setOutput('arm64-portable-id', find(`OpenSpeedy-${version}-arm64-portable-unsigned`));
+
       - name: SignPath signing (MSI)
         uses: signpath/github-action-submit-signing-request@v1.1
         with:
@@ -86,7 +113,7 @@ jobs:
           organization-id: '58b9835d-38ea-4898-a564-76610c01cecd'
           project-slug: OpenSpeedy
           signing-policy-slug: release-signing
-          github-artifact-id: ${{ needs.build.outputs.msi-artifact-id }}
+          github-artifact-id: ${{ steps.artifacts.outputs.x64-msi-id }}
           artifact-configuration-slug: msi
           wait-for-completion: true
           output-artifact-directory: signed-msi/
@@ -98,10 +125,34 @@ jobs:
           organization-id: '58b9835d-38ea-4898-a564-76610c01cecd'
           project-slug: OpenSpeedy
           signing-policy-slug: release-signing
-          github-artifact-id: ${{ needs.build.outputs.portable-artifact-id }}
+          github-artifact-id: ${{ steps.artifacts.outputs.x64-portable-id }}
           artifact-configuration-slug: zip
           wait-for-completion: true
           output-artifact-directory: signed-portable/
+
+      - name: SignPath signing (ARM64 MSI)
+        uses: signpath/github-action-submit-signing-request@v1.1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: '58b9835d-38ea-4898-a564-76610c01cecd'
+          project-slug: OpenSpeedy
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.artifacts.outputs.arm64-msi-id }}
+          artifact-configuration-slug: msi
+          wait-for-completion: true
+          output-artifact-directory: signed-msi-arm64/
+
+      - name: SignPath signing (ARM64 portable)
+        uses: signpath/github-action-submit-signing-request@v1.1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: '58b9835d-38ea-4898-a564-76610c01cecd'
+          project-slug: OpenSpeedy
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.artifacts.outputs.arm64-portable-id }}
+          artifact-configuration-slug: zip-arm64
+          wait-for-completion: true
+          output-artifact-directory: signed-portable-arm64/
 
       - name: Upload signed MSI
         uses: actions/upload-artifact@v4
@@ -114,3 +165,15 @@ jobs:
         with:
           name: OpenSpeedy-${{ needs.build.outputs.version }}-portable-signed
           path: signed-portable/
+
+      - name: Upload signed ARM64 MSI
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenSpeedy-${{ needs.build.outputs.version }}-arm64-msi-signed
+          path: signed-msi-arm64/
+
+      - name: Upload signed ARM64 portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenSpeedy-${{ needs.build.outputs.version }}-arm64-portable-signed
+          path: signed-portable-arm64/
