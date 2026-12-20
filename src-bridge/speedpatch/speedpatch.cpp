@@ -20,6 +20,7 @@
  */
 #include <windows.h>
 #include <winternl.h>
+#include <tlhelp32.h>
 #include "Minhook.h"
 #include "speedpatch.h"
 #include <atomic>
@@ -601,13 +602,13 @@ static T ResolveSystemProc(const wchar_t* moduleName, const char* procName, T fa
 }
 
 // ---------------------------------------------------------------------------
-// Unity (Mono) support
+// Unity support (Mono and IL2CPP)
 //
 // Unity 2020.2+ on D3D11/D3D12 with a working V-Sync derives Time.deltaTime
 // from DXGI frame presentation timestamps, bypassing the OS time APIs above.
-// Like Cheat Engine's Mono speedhack, scale UnityEngine.Time.timeScale instead:
-// hook Time.set_timeScale so the game's own values (including 0 while paused)
-// are multiplied by our factor, and invoke it through the Mono runtime when
+// Like Cheat Engine's Unity speedhack, scale UnityEngine.Time.timeScale
+// instead: hook Time.set_timeScale so the game's own values (including 0 while
+// paused) are multiplied by our factor, and update it through the runtime when
 // the factor changes.
 // ---------------------------------------------------------------------------
 
@@ -629,6 +630,8 @@ typedef void* (*MonoCompileMethodFn)(MonoMethod*);
 typedef MonoObject* (*MonoRuntimeInvokeFn)(MonoMethod*, void*, void**, MonoObject**);
 typedef void* (*MonoObjectUnboxFn)(MonoObject*);
 
+typedef void* (*UnityRuntimeInvokeFn)(void*, void*, void**, void**);
+
 struct MonoApi
 {
     MonoGetRootDomainFn getRootDomain = NULL;
@@ -642,13 +645,38 @@ struct MonoApi
     MonoObjectUnboxFn objectUnbox = NULL;
 };
 
+typedef void* (*Il2CppThreadAttachFn)(void*);
+typedef void* (*Il2CppDomainGetFn)(void);
+typedef void** (*Il2CppDomainGetAssembliesFn)(void*, size_t*);
+typedef void* (*Il2CppAssemblyGetImageFn)(void*);
+typedef void* (*Il2CppClassFromNameFn)(void*, const char*, const char*);
+typedef void* (*Il2CppClassGetMethodFromNameFn)(void*, const char*, int);
+typedef void* (*Il2CppRuntimeInvokeFn)(void*, void*, void**, void**);
+typedef void* (*Il2CppObjectUnboxFn)(void*);
+
+struct Il2CppApi
+{
+    Il2CppThreadAttachFn threadAttach = NULL;
+    Il2CppDomainGetFn domainGet = NULL;
+    Il2CppDomainGetAssembliesFn domainGetAssemblies = NULL;
+    Il2CppAssemblyGetImageFn assemblyGetImage = NULL;
+    Il2CppClassFromNameFn classFromName = NULL;
+    Il2CppClassGetMethodFromNameFn classGetMethodFromName = NULL;
+    Il2CppRuntimeInvokeFn runtimeInvoke = NULL;
+    Il2CppObjectUnboxFn objectUnbox = NULL;
+};
+
 static MonoApi s_monoApi;
-static MonoMethod* s_unitySetTimeScaleMethod = NULL;
-static MonoMethod* s_unityGetTimeScaleMethod = NULL;
+static Il2CppApi s_il2CppApi;
+static void* s_unitySetTimeScaleMethod = NULL;
+static void* s_unityGetTimeScaleMethod = NULL;
+static UnityRuntimeInvokeFn s_unityRuntimeInvoke = NULL;
 
 typedef void (WINAPI* UNITYSETTIMESCALE) (float);
+typedef void (WINAPI* UNITYIL2CPPSETTIMESCALE) (float, void*);
 
 static UNITYSETTIMESCALE Real_UnitySetTimeScale = NULL;
+static UNITYIL2CPPSETTIMESCALE Real_UnityIl2CppSetTimeScale = NULL;
 static std::atomic<float> unityBaseTimeScale(1.0f);
 static std::atomic<float> unityLastAppliedTimeScale(1.0f);
 static thread_local bool unityInternalSetTimeScale = false;
@@ -670,8 +698,75 @@ static void WINAPI Hook_UnitySetTimeScale(float value)
     Real_UnitySetTimeScale(scaled);
 }
 
+// IL2CPP-generated methods carry an extra hidden MethodInfo* parameter after
+// the declared arguments; forward it unchanged to the original function.
+static void WINAPI Hook_UnityIl2CppSetTimeScale(float value, void* method)
+{
+    if (Real_UnityIl2CppSetTimeScale == NULL)
+    {
+        return;
+    }
+    if (unityInternalSetTimeScale)
+    {
+        Real_UnityIl2CppSetTimeScale(value, method);
+        return;
+    }
+    unityBaseTimeScale.store(value);
+    float scaled = static_cast<float>(value * RawSpeedFactor());
+    unityLastAppliedTimeScale.store(scaled);
+    Real_UnityIl2CppSetTimeScale(scaled, method);
+}
+
+static bool ModuleHasExports(HMODULE module, const char* const* names, int count)
+{
+    for (int i = 0; i < count; ++i)
+    {
+        if (GetProcAddress(module, names[i]) == NULL)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static HMODULE FindModuleWithExports(const char* const* names, int count)
+{
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+    if (snapshot == INVALID_HANDLE_VALUE)
+    {
+        return NULL;
+    }
+    HMODULE result = NULL;
+    MODULEENTRY32W entry;
+    entry.dwSize = sizeof(entry);
+    if (Module32FirstW(snapshot, &entry))
+    {
+        do
+        {
+            HMODULE module = reinterpret_cast<HMODULE>(entry.modBaseAddr);
+            if (ModuleHasExports(module, names, count))
+            {
+                result = module;
+                break;
+            }
+        } while (Module32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return result;
+}
+
 static HMODULE FindMonoModule()
 {
+    static const char* const required[] = {
+        "mono_thread_attach",
+        "mono_get_root_domain",
+        "mono_assembly_foreach",
+        "mono_class_from_name",
+        "mono_class_get_method_from_name",
+        "mono_compile_method",
+        "mono_runtime_invoke",
+        "mono_object_unbox",
+    };
     static const wchar_t* const names[] = {
         L"mono-2.0-bdwgc.dll",
         L"mono-2.0-boehm.dll",
@@ -682,14 +777,50 @@ static HMODULE FindMonoModule()
     for (const wchar_t* name : names)
     {
         HMODULE module = GetModuleHandleW(name);
-        if (module != NULL &&
-            GetProcAddress(module, "mono_thread_attach") != NULL &&
-            GetProcAddress(module, "mono_get_root_domain") != NULL)
+        if (module != NULL && ModuleHasExports(module, required, 8))
         {
             return module;
         }
     }
-    return NULL;
+    return FindModuleWithExports(required, 8);
+}
+
+static HMODULE FindIl2CppModule()
+{
+    static const char* const required[] = {
+        "il2cpp_thread_attach",
+        "il2cpp_domain_get",
+        "il2cpp_domain_get_assemblies",
+        "il2cpp_assembly_get_image",
+        "il2cpp_class_from_name",
+        "il2cpp_class_get_method_from_name",
+        "il2cpp_runtime_invoke",
+    };
+    HMODULE module = GetModuleHandleW(L"GameAssembly.dll");
+    if (module != NULL && ModuleHasExports(module, required, 7))
+    {
+        return module;
+    }
+    return FindModuleWithExports(required, 7);
+}
+
+static bool ResolveIl2CppApi(HMODULE module)
+{
+    s_il2CppApi.threadAttach = reinterpret_cast<Il2CppThreadAttachFn>(GetProcAddress(module, "il2cpp_thread_attach"));
+    s_il2CppApi.domainGet = reinterpret_cast<Il2CppDomainGetFn>(GetProcAddress(module, "il2cpp_domain_get"));
+    s_il2CppApi.domainGetAssemblies = reinterpret_cast<Il2CppDomainGetAssembliesFn>(GetProcAddress(module, "il2cpp_domain_get_assemblies"));
+    s_il2CppApi.assemblyGetImage = reinterpret_cast<Il2CppAssemblyGetImageFn>(GetProcAddress(module, "il2cpp_assembly_get_image"));
+    s_il2CppApi.classFromName = reinterpret_cast<Il2CppClassFromNameFn>(GetProcAddress(module, "il2cpp_class_from_name"));
+    s_il2CppApi.classGetMethodFromName = reinterpret_cast<Il2CppClassGetMethodFromNameFn>(GetProcAddress(module, "il2cpp_class_get_method_from_name"));
+    s_il2CppApi.runtimeInvoke = reinterpret_cast<Il2CppRuntimeInvokeFn>(GetProcAddress(module, "il2cpp_runtime_invoke"));
+    s_il2CppApi.objectUnbox = reinterpret_cast<Il2CppObjectUnboxFn>(GetProcAddress(module, "il2cpp_object_unbox"));
+    return s_il2CppApi.threadAttach != NULL &&
+           s_il2CppApi.domainGet != NULL &&
+           s_il2CppApi.domainGetAssemblies != NULL &&
+           s_il2CppApi.assemblyGetImage != NULL &&
+           s_il2CppApi.classFromName != NULL &&
+           s_il2CppApi.classGetMethodFromName != NULL &&
+           s_il2CppApi.runtimeInvoke != NULL;
 }
 
 static bool ResolveMonoApi(HMODULE module)
@@ -740,15 +871,15 @@ static void FindTimeClassCallback(MonoAssembly* assembly, void* userData)
 
 static void ApplyUnityTimeScale(float target)
 {
-    if (s_unitySetTimeScaleMethod == NULL || s_monoApi.runtimeInvoke == NULL)
+    if (s_unitySetTimeScaleMethod == NULL || s_unityRuntimeInvoke == NULL)
     {
         return;
     }
     unityInternalSetTimeScale = true;
     float value = target;
     void* args[1] = { &value };
-    MonoObject* exc = NULL;
-    s_monoApi.runtimeInvoke(s_unitySetTimeScaleMethod, NULL, args, &exc);
+    void* exc = NULL;
+    s_unityRuntimeInvoke(s_unitySetTimeScaleMethod, NULL, args, &exc);
     unityInternalSetTimeScale = false;
     unityLastAppliedTimeScale.store(target);
 }
@@ -774,13 +905,8 @@ static BOOL InstallUnityHook(LPVOID target, LPVOID detour, LPVOID* original)
     return TRUE;
 }
 
-static bool TryInitUnity()
+static bool TryInitUnityMono()
 {
-#if defined(_M_IX86) || defined(__i386__)
-    // 32-bit Mono JIT uses its own argument passing convention; keep the
-    // Unity timeScale path for 64-bit targets only.
-    return false;
-#else
     HMODULE mono = FindMonoModule();
     if (mono == NULL)
     {
@@ -804,7 +930,7 @@ static bool TryInitUnity()
         return false;
     }
 
-    s_unityGetTimeScaleMethod = s_monoApi.classGetMethodFromName(search.timeClass, "get_timeScale", 0);
+    MonoMethod* getMethod = s_monoApi.classGetMethodFromName(search.timeClass, "get_timeScale", 0);
     MonoMethod* setMethod = s_monoApi.classGetMethodFromName(search.timeClass, "set_timeScale", 1);
     if (setMethod == NULL)
     {
@@ -818,10 +944,10 @@ static bool TryInitUnity()
     }
 
     float base = 1.0f;
-    if (s_unityGetTimeScaleMethod != NULL)
+    if (getMethod != NULL)
     {
         MonoObject* exc = NULL;
-        MonoObject* result = s_monoApi.runtimeInvoke(s_unityGetTimeScaleMethod, NULL, NULL, &exc);
+        MonoObject* result = s_monoApi.runtimeInvoke(getMethod, NULL, NULL, &exc);
         if (result != NULL && exc == NULL)
         {
             float* value = reinterpret_cast<float*>(s_monoApi.objectUnbox(result));
@@ -840,7 +966,9 @@ static bool TryInitUnity()
     {
         return false;
     }
+    s_unityRuntimeInvoke = reinterpret_cast<UnityRuntimeInvokeFn>(s_monoApi.runtimeInvoke);
     s_unitySetTimeScaleMethod = setMethod;
+    s_unityGetTimeScaleMethod = getMethod;
 
     float target = static_cast<float>(base * RawSpeedFactor());
     if (target != base)
@@ -849,6 +977,110 @@ static bool TryInitUnity()
     }
     unityTimeScaleActive.store(true);
     return true;
+}
+
+static bool TryInitUnityIl2Cpp()
+{
+    HMODULE gameAssembly = FindIl2CppModule();
+    if (gameAssembly == NULL)
+    {
+        return false;
+    }
+    if (!ResolveIl2CppApi(gameAssembly))
+    {
+        return false;
+    }
+    void* domain = s_il2CppApi.domainGet();
+    if (domain == NULL)
+    {
+        return false;
+    }
+    s_il2CppApi.threadAttach(domain);
+
+    size_t count = 0;
+    void** assemblies = s_il2CppApi.domainGetAssemblies(domain, &count);
+    if (assemblies == NULL)
+    {
+        return false;
+    }
+
+    void* timeClass = NULL;
+    for (size_t i = 0; i < count && timeClass == NULL; ++i)
+    {
+        void* image = s_il2CppApi.assemblyGetImage(assemblies[i]);
+        if (image == NULL)
+        {
+            continue;
+        }
+        timeClass = s_il2CppApi.classFromName(image, "UnityEngine", "Time");
+    }
+    if (timeClass == NULL)
+    {
+        return false;
+    }
+
+    void* getMethod = s_il2CppApi.classGetMethodFromName(timeClass, "get_timeScale", 0);
+    void* setMethod = s_il2CppApi.classGetMethodFromName(timeClass, "set_timeScale", 1);
+    if (setMethod == NULL)
+    {
+        return false;
+    }
+
+    // IL2CPP's MethodInfo starts with the compiled native code pointer.
+    void* code = *reinterpret_cast<void**>(setMethod);
+    if (code == NULL)
+    {
+        return false;
+    }
+
+    float base = 1.0f;
+    if (getMethod != NULL && s_il2CppApi.objectUnbox != NULL)
+    {
+        void* exc = NULL;
+        void* result = s_il2CppApi.runtimeInvoke(getMethod, NULL, NULL, &exc);
+        if (result != NULL && exc == NULL)
+        {
+            float* value = reinterpret_cast<float*>(s_il2CppApi.objectUnbox(result));
+            if (value != NULL)
+            {
+                base = *value;
+            }
+        }
+    }
+    unityBaseTimeScale.store(base);
+    unityLastAppliedTimeScale.store(base);
+
+    if (!InstallUnityHook(reinterpret_cast<LPVOID>(code),
+                          reinterpret_cast<LPVOID>(&Hook_UnityIl2CppSetTimeScale),
+                          reinterpret_cast<LPVOID*>(&Real_UnityIl2CppSetTimeScale)))
+    {
+        return false;
+    }
+    s_unityRuntimeInvoke = reinterpret_cast<UnityRuntimeInvokeFn>(s_il2CppApi.runtimeInvoke);
+    s_unitySetTimeScaleMethod = setMethod;
+    s_unityGetTimeScaleMethod = getMethod;
+
+    float target = static_cast<float>(base * RawSpeedFactor());
+    if (target != base)
+    {
+        ApplyUnityTimeScale(target);
+    }
+    unityTimeScaleActive.store(true);
+    return true;
+}
+
+static bool TryInitUnity()
+{
+#if defined(_M_IX86) || defined(__i386__)
+    // 32-bit Mono/IL2CPP use a different argument passing convention; keep
+    // the Unity timeScale path for 64-bit targets only.
+    return false;
+#else
+    if (TryInitUnityMono())
+    {
+        return true;
+    }
+    return TryInitUnityIl2Cpp();
 #endif
 }
 
@@ -1032,6 +1264,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             MH_UNHOOK(Real_GetSystemTimeAsFileTime);
             MH_UNHOOK(Real_GetSystemTimePreciseAsFileTime);
             MH_UNHOOK(Real_UnitySetTimeScale);
+            MH_UNHOOK(Real_UnityIl2CppSetTimeScale);
         }
         // Wait for All threads to finish detour api
         Sleep(1000);
