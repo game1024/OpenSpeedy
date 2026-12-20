@@ -221,6 +221,10 @@ const kept = newlyAddedExes(
   [{ ...game, processes: ["game.exe", "New.exe"] }],
 );
 assert(kept.length === 1 && kept[0] === "New.exe", "only the new exe is enabled");
+assert(
+  newlyAddedExes([game], [{ ...game, shortcuts: { holdShortcut: "Pad:RT" } }]).length === 0,
+  "editing a shortcut does not enable acceleration again",
+);
 assert(newlyAddedExes([{ ...game, processes: ["a.exe"] }], []).length === 0, "removing a profile does not list exes");
 
 console.log("shortcutProfile.check ok");
