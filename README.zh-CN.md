@@ -106,16 +106,10 @@ openspeedy
 
 📥 **方式2: 手动下载**
 
-访问 [安装页面](https://github.com/game1024/OpenSpeedy/releases) 下载最新版本
+访问 [安装页面](https://github.com/game1024/OpenSpeedy/releases) 下载最新版本：
 
-请根据你的 Windows 设备选择对应版本：
-
-| 版本 | 适用设备 | 支持的加速进程 |
-|------|----------|----------------|
-| 普通版（文件名不含 `arm64`） | 普通 x64 Windows 电脑（Intel/AMD） | x86（32位）和 x64（64位） |
-| ARM 版（文件名含 `arm64`） | Windows on ARM（ARM64）设备 | 原生 ARM64 游戏，以及在 Windows on ARM 上模拟运行的 x64/x86 游戏 |
-
-两个版本都提供 MSI 安装包和便携版（portable）。
+- 文件名**不带 `arm64`**：普通版（Windows x64，Intel/AMD）
+- 文件名**带 `arm64`**：ARM 版（Windows on ARM）
 
 
 🎮 **方式3: Steam（可选）**
