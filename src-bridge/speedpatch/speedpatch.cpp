@@ -46,6 +46,22 @@ static bool*  pEnabled;
 // it exclusively.
 static std::shared_mutex timeMutex;
 
+// A real clock implementation may call another hooked time API (for example
+// 32-bit kernel32!GetTickCount calls kernelbase!GetTickCount, and 32-bit
+// kernelbase!GetSystemTimePreciseAsFileTime reaches ntdll!RtlQueryPerformanceCounter
+// through RtlGetSystemTimePrecise). While a clock detour is running, a nested
+// clock call on the same thread returns the raw clock to the outer detour,
+// which scales it exactly once. This also prevents re-entering timeMutex while
+// ensureClockBase holds it exclusively.
+static thread_local bool inClockHook = false;
+
+struct HookReentryGuard
+{
+    bool& flag;
+    explicit HookReentryGuard(bool& flag_) : flag(flag_) { flag = true; }
+    ~HookReentryGuard() { flag = false; }
+};
+
 template <typename T>
 struct ClockBase
 {
@@ -209,15 +225,6 @@ double SpeedFactor()
     }
 }
 
-typedef VOID (WINAPI* SLEEP) (DWORD);
-
-static SLEEP Real_Sleep = NULL;
-
-VOID WINAPI Hook_Sleep(DWORD dwMilliseconds)
-{
-    Real_Sleep(dwMilliseconds / SpeedFactor());
-}
-
 typedef DWORD (WINAPI* SLEEPEX) (DWORD, BOOL);
 
 static SLEEPEX Real_SleepEx = NULL;
@@ -226,18 +233,6 @@ DWORD WINAPI Hook_SleepEx(DWORD dwMilliseconds, BOOL bAlertable)
 {
 
     return Real_SleepEx(dwMilliseconds / SpeedFactor(), bAlertable);
-}
-
-typedef DWORD (WINAPI* WAITFORSINGLEOBJECT) (HANDLE, DWORD);
-
-static WAITFORSINGLEOBJECT Real_WaitForSingleObject = NULL;
-
-DWORD WINAPI Hook_WaitForSingleObject(HANDLE hHandle, DWORD dwMilliseconds)
-{
-    if (dwMilliseconds == 0 || dwMilliseconds == INFINITE) {
-        return Real_WaitForSingleObject(hHandle, dwMilliseconds);
-    }
-    return Real_WaitForSingleObject(hHandle, (DWORD)(dwMilliseconds / SpeedFactor()));
 }
 
 typedef DWORD (WINAPI* WAITFORSINGLEOBJECTEX) (HANDLE, DWORD, BOOL);
@@ -250,18 +245,6 @@ DWORD WINAPI Hook_WaitForSingleObjectEx(HANDLE hHandle, DWORD dwMilliseconds, BO
         return Real_WaitForSingleObjectEx(hHandle, dwMilliseconds, bAlertable);
     }
     return Real_WaitForSingleObjectEx(hHandle, (DWORD)(dwMilliseconds / SpeedFactor()), bAlertable);
-}
-
-typedef DWORD (WINAPI* WAITFORMULTIPLEOBJECTS) (DWORD, const HANDLE*, BOOL, DWORD);
-
-static WAITFORMULTIPLEOBJECTS Real_WaitForMultipleObjects = NULL;
-
-DWORD WINAPI Hook_WaitForMultipleObjects(DWORD nCount, const HANDLE* lpHandles, BOOL bWaitAll, DWORD dwMilliseconds)
-{
-    if (dwMilliseconds == 0 || dwMilliseconds == INFINITE) {
-        return Real_WaitForMultipleObjects(nCount, lpHandles, bWaitAll, dwMilliseconds);
-    }
-    return Real_WaitForMultipleObjects(nCount, lpHandles, bWaitAll, (DWORD)(dwMilliseconds / SpeedFactor()));
 }
 
 typedef DWORD (WINAPI* WAITFORMULTIPLEOBJECTSEX) (DWORD, const HANDLE*, BOOL, DWORD, BOOL);
@@ -294,6 +277,11 @@ static TIMEGETTIME Real_TimeGetTime = NULL;
 
 DWORD WINAPI Hook_TimeGetTime(VOID)
 {
+    if (inClockHook)
+    {
+        return Real_TimeGetTime();
+    }
+    HookReentryGuard active(inClockHook);
     std::shared_lock<std::shared_mutex> guard(timeMutex);
     ensureClockBase(guard, clock_TimeGetTime, [] { return Real_TimeGetTime(); });
     return mapClock(clock_TimeGetTime, Real_TimeGetTime());
@@ -347,11 +335,34 @@ typedef DWORD (WINAPI* GETTICKCOUNT) (VOID);
 
 static GETTICKCOUNT Real_GetTickCount = NULL;
 
+// kernel32 and kernelbase each carry a GetTickCount implementation (on 32-bit
+// Windows the kernel32 export is a wrapper that calls the kernelbase one).
+// Both are hooked and share clock_GetTickCount so callers of either see
+// consistent time.
 DWORD WINAPI Hook_GetTickCount(VOID)
 {
+    if (inClockHook)
+    {
+        return Real_GetTickCount();
+    }
+    HookReentryGuard active(inClockHook);
     std::shared_lock<std::shared_mutex> guard(timeMutex);
     ensureClockBase(guard, clock_GetTickCount, [] { return Real_GetTickCount(); });
     return mapClock(clock_GetTickCount, Real_GetTickCount());
+}
+
+static GETTICKCOUNT Real_GetTickCountKernelBase = NULL;
+
+DWORD WINAPI Hook_GetTickCountKernelBase(VOID)
+{
+    if (inClockHook)
+    {
+        return Real_GetTickCountKernelBase();
+    }
+    HookReentryGuard active(inClockHook);
+    std::shared_lock<std::shared_mutex> guard(timeMutex);
+    ensureClockBase(guard, clock_GetTickCount, [] { return Real_GetTickCountKernelBase(); });
+    return mapClock(clock_GetTickCount, Real_GetTickCountKernelBase());
 }
 
 static ClockBase<ULONGLONG> clock_GetTickCount64;
@@ -362,9 +373,28 @@ static GETTICKCOUNT64 Real_GetTickCount64 = NULL;
 
 ULONGLONG WINAPI Hook_GetTickCount64(VOID)
 {
+    if (inClockHook)
+    {
+        return Real_GetTickCount64();
+    }
+    HookReentryGuard active(inClockHook);
     std::shared_lock<std::shared_mutex> guard(timeMutex);
     ensureClockBase(guard, clock_GetTickCount64, [] { return Real_GetTickCount64(); });
     return mapClock(clock_GetTickCount64, Real_GetTickCount64());
+}
+
+static GETTICKCOUNT64 Real_GetTickCount64KernelBase = NULL;
+
+ULONGLONG WINAPI Hook_GetTickCount64KernelBase(VOID)
+{
+    if (inClockHook)
+    {
+        return Real_GetTickCount64KernelBase();
+    }
+    HookReentryGuard active(inClockHook);
+    std::shared_lock<std::shared_mutex> guard(timeMutex);
+    ensureClockBase(guard, clock_GetTickCount64, [] { return Real_GetTickCount64KernelBase(); });
+    return mapClock(clock_GetTickCount64, Real_GetTickCount64KernelBase());
 }
 
 static ClockBase<LONGLONG> clock_QueryPerformanceCounter;
@@ -379,6 +409,11 @@ BOOL WINAPI Hook_QueryPerformanceCounter(LARGE_INTEGER* lpPerformanceCount)
     {
         return FALSE;
     }
+    if (inClockHook)
+    {
+        return Real_QueryPerformanceCounter(lpPerformanceCount);
+    }
+    HookReentryGuard active(inClockHook);
     std::shared_lock<std::shared_mutex> guard(timeMutex);
     ensureClockBase(guard, clock_QueryPerformanceCounter, [] {
         LARGE_INTEGER now;
@@ -405,6 +440,12 @@ VOID WINAPI Hook_GetSystemTimeAsFileTime(LPFILETIME lpSystemTimeAsFileTime)
     {
         return;
     }
+    if (inClockHook)
+    {
+        Real_GetSystemTimeAsFileTime(lpSystemTimeAsFileTime);
+        return;
+    }
+    HookReentryGuard active(inClockHook);
     std::shared_lock<std::shared_mutex> guard(timeMutex);
     ensureClockBase(guard, clock_GetSystemTimeAsFileTime, [] {
         FILETIME now = { 0 };
@@ -432,6 +473,12 @@ VOID WINAPI Hook_GetSystemTimePreciseAsFileTime(LPFILETIME lpSystemTimeAsFileTim
     {
         return;
     }
+    if (inClockHook)
+    {
+        Real_GetSystemTimePreciseAsFileTime(lpSystemTimeAsFileTime);
+        return;
+    }
+    HookReentryGuard active(inClockHook);
     std::shared_lock<std::shared_mutex> guard(timeMutex);
     ensureClockBase(guard, clock_GetSystemTimePreciseAsFileTime, [] {
         FILETIME now = { 0 };
@@ -519,9 +566,31 @@ VOID MH_UNHOOK(T* pTarget)
     MH_RemoveHook(reinterpret_cast<LPVOID> (pTarget));
 }
 
+// Resolve an export from a module that is already loaded (kernelbase/ntdll are
+// mapped into every process). DllMain runs under the loader lock, so we must
+// not call LoadLibrary here; GetModuleHandle/GetProcAddress only touch modules
+// that are already mapped. Falls back to `fallback` if the module or export is
+// unavailable.
+template <typename T>
+static T ResolveSystemProc(const wchar_t* moduleName, const char* procName, T fallback)
+{
+    HMODULE module = GetModuleHandleW(moduleName);
+    if (module != NULL)
+    {
+        FARPROC proc = GetProcAddress(module, procName);
+        if (proc != NULL)
+        {
+            return reinterpret_cast<T>(proc);
+        }
+    }
+    return fallback;
+}
+
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserved)
 {
     FILETIME now = { 0 };
+    GETTICKCOUNT pGetTickCountKernelBase = NULL;
+    GETTICKCOUNT64 pGetTickCount64KernelBase = NULL;
     switch (ul_reason_for_call)
     {
     case DLL_PROCESS_ATTACH:
@@ -565,23 +634,67 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             clock_GetSystemTimePreciseAsFileTime = { 1.0, ftPrecise.QuadPart, ftPrecise.QuadPart };
         }
 
-        MH_HOOK(&Sleep, &Hook_Sleep, reinterpret_cast<LPVOID*> (&Real_Sleep));
-        MH_HOOK(&SleepEx, &Hook_SleepEx, reinterpret_cast<LPVOID*>(&Real_SleepEx));
-        MH_HOOK(&WaitForSingleObject, &Hook_WaitForSingleObject, reinterpret_cast<LPVOID*>(&Real_WaitForSingleObject));
-        MH_HOOK(&WaitForSingleObjectEx, &Hook_WaitForSingleObjectEx, reinterpret_cast<LPVOID*>(&Real_WaitForSingleObjectEx));
-        MH_HOOK(&WaitForMultipleObjects, &Hook_WaitForMultipleObjects, reinterpret_cast<LPVOID*>(&Real_WaitForMultipleObjects));
-        MH_HOOK(&WaitForMultipleObjectsEx, &Hook_WaitForMultipleObjectsEx, reinterpret_cast<LPVOID*>(&Real_WaitForMultipleObjectsEx));
-        MH_HOOK(&SetWaitableTimer, &Hook_SetWaitableTimer, reinterpret_cast<LPVOID*>(&Real_SetWaitableTimer));
-        MH_HOOK(&SetWaitableTimerEx, &Hook_SetWaitableTimerEx, reinterpret_cast<LPVOID*>(&Real_SetWaitableTimerEx));
+        // Hook the deepest implementation of each API so callers going through
+        // kernelbase / API-set imports are covered too:
+        //  - QueryPerformanceCounter: kernel32's export is a jmp stub into
+        //    ntdll.RtlQueryPerformanceCounter, and kernelbase forwards there
+        //    as well. Hooking ntdll covers kernel32, kernelbase and direct
+        //    callers with a single hook.
+        //  - Sleep / WaitForSingleObject / WaitForMultipleObjects and the
+        //    GetSystemTime* functions: kernel32's exports are jmp stubs into
+        //    kernelbase. Hook kernelbase so both call paths are covered.
+        //  - kernelbase folds Sleep into SleepEx, WaitForSingleObject into
+        //    WaitForSingleObjectEx and WaitForMultipleObjects into
+        //    WaitForMultipleObjectsEx, so only the *Ex entries are hooked —
+        //    hooking both levels would divide the timeout twice.
+        //  - GetTickCount / GetTickCount64 have separate implementations in
+        //    kernel32 and kernelbase, so both copies are hooked and share an
+        //    anchor.
+        MH_HOOK(ResolveSystemProc<QUERYPERFORMANCECOUNTER>(
+                    L"ntdll.dll", "RtlQueryPerformanceCounter", &QueryPerformanceCounter),
+                &Hook_QueryPerformanceCounter,
+                reinterpret_cast<LPVOID*> (&Real_QueryPerformanceCounter));
+        MH_HOOK(ResolveSystemProc<SLEEPEX>(
+                    L"kernelbase.dll", "SleepEx", &SleepEx),
+                &Hook_SleepEx, reinterpret_cast<LPVOID*>(&Real_SleepEx));
+        MH_HOOK(ResolveSystemProc<WAITFORSINGLEOBJECTEX>(
+                    L"kernelbase.dll", "WaitForSingleObjectEx", &WaitForSingleObjectEx),
+                &Hook_WaitForSingleObjectEx, reinterpret_cast<LPVOID*>(&Real_WaitForSingleObjectEx));
+        MH_HOOK(ResolveSystemProc<WAITFORMULTIPLEOBJECTSEX>(
+                    L"kernelbase.dll", "WaitForMultipleObjectsEx", &WaitForMultipleObjectsEx),
+                &Hook_WaitForMultipleObjectsEx, reinterpret_cast<LPVOID*>(&Real_WaitForMultipleObjectsEx));
+        MH_HOOK(ResolveSystemProc<SETWAITABLETIMER>(
+                    L"kernelbase.dll", "SetWaitableTimer", &SetWaitableTimer),
+                &Hook_SetWaitableTimer, reinterpret_cast<LPVOID*>(&Real_SetWaitableTimer));
+        MH_HOOK(ResolveSystemProc<SETWAITABLETIMEREX>(
+                    L"kernelbase.dll", "SetWaitableTimerEx", &SetWaitableTimerEx),
+                &Hook_SetWaitableTimerEx, reinterpret_cast<LPVOID*>(&Real_SetWaitableTimerEx));
         MH_HOOK(&SetTimer, &Hook_SetTimer, reinterpret_cast<LPVOID*> (&Real_SetTimer));
         MH_HOOK(&timeGetTime, &Hook_TimeGetTime, reinterpret_cast<LPVOID*> (&Real_TimeGetTime));
         MH_HOOK(&timeSetEvent, &Hook_TimeSetEvent, reinterpret_cast<LPVOID*>(&Real_TimeSetEvent));
         MH_HOOK(&GetMessageTime, &Hook_GetMessageTime, reinterpret_cast<LPVOID*>(&Real_GetMessageTime));
         MH_HOOK(&GetTickCount, &Hook_GetTickCount, reinterpret_cast<LPVOID*> (&Real_GetTickCount));
         MH_HOOK(&GetTickCount64, &Hook_GetTickCount64, reinterpret_cast<LPVOID*> (&Real_GetTickCount64));
-        MH_HOOK(&QueryPerformanceCounter, &Hook_QueryPerformanceCounter, reinterpret_cast<LPVOID*> (&Real_QueryPerformanceCounter));
-        MH_HOOK(&GetSystemTimeAsFileTime, &Hook_GetSystemTimeAsFileTime, reinterpret_cast<LPVOID*> (&Real_GetSystemTimeAsFileTime));
-        MH_HOOK(&GetSystemTimePreciseAsFileTime, &Hook_GetSystemTimePreciseAsFileTime, reinterpret_cast<LPVOID*> (&Real_GetSystemTimePreciseAsFileTime));
+        pGetTickCountKernelBase =
+            ResolveSystemProc<GETTICKCOUNT>(L"kernelbase.dll", "GetTickCount", NULL);
+        if (pGetTickCountKernelBase != NULL && pGetTickCountKernelBase != &GetTickCount)
+        {
+            MH_HOOK(pGetTickCountKernelBase, &Hook_GetTickCountKernelBase,
+                    reinterpret_cast<LPVOID*>(&Real_GetTickCountKernelBase));
+        }
+        pGetTickCount64KernelBase =
+            ResolveSystemProc<GETTICKCOUNT64>(L"kernelbase.dll", "GetTickCount64", NULL);
+        if (pGetTickCount64KernelBase != NULL && pGetTickCount64KernelBase != &GetTickCount64)
+        {
+            MH_HOOK(pGetTickCount64KernelBase, &Hook_GetTickCount64KernelBase,
+                    reinterpret_cast<LPVOID*>(&Real_GetTickCount64KernelBase));
+        }
+        MH_HOOK(ResolveSystemProc<GETSYSTEMTIMEASFILETIME>(
+                    L"kernelbase.dll", "GetSystemTimeAsFileTime", &GetSystemTimeAsFileTime),
+                &Hook_GetSystemTimeAsFileTime, reinterpret_cast<LPVOID*> (&Real_GetSystemTimeAsFileTime));
+        MH_HOOK(ResolveSystemProc<GETSYSTEMTIMEPRECISEASFILETIME>(
+                    L"kernelbase.dll", "GetSystemTimePreciseAsFileTime", &GetSystemTimePreciseAsFileTime),
+                &Hook_GetSystemTimePreciseAsFileTime, reinterpret_cast<LPVOID*> (&Real_GetSystemTimePreciseAsFileTime));
 
 
         break;
@@ -597,11 +710,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         }
         {
             std::unique_lock<std::shared_mutex> lock(mutex);
-            MH_UNHOOK(Real_Sleep);
             MH_UNHOOK(Real_SleepEx);
-            MH_UNHOOK(Real_WaitForSingleObject);
             MH_UNHOOK(Real_WaitForSingleObjectEx);
-            MH_UNHOOK(Real_WaitForMultipleObjects);
             MH_UNHOOK(Real_WaitForMultipleObjectsEx);
             MH_UNHOOK(Real_SetWaitableTimer);
             MH_UNHOOK(Real_SetWaitableTimerEx);
@@ -610,6 +720,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             MH_UNHOOK(Real_TimeSetEvent);
             MH_UNHOOK(Real_GetTickCount);
             MH_UNHOOK(Real_GetTickCount64);
+            MH_UNHOOK(Real_GetTickCountKernelBase);
+            MH_UNHOOK(Real_GetTickCount64KernelBase);
             MH_UNHOOK(Real_QueryPerformanceCounter);
             MH_UNHOOK(Real_GetSystemTimeAsFileTime);
             MH_UNHOOK(Real_GetSystemTimePreciseAsFileTime);
