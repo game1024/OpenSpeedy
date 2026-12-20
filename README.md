@@ -108,6 +108,15 @@ openspeedy
 
 Visit the [Releases page](https://github.com/game1024/OpenSpeedy/releases) to download the latest version.
 
+Choose the edition that matches your Windows device:
+
+| Edition | For | Supported game processes |
+|---------|-----|--------------------------|
+| Standard (file name without `arm64`) | Standard x64 Windows PCs (Intel/AMD) | x86 (32-bit) and x64 (64-bit) |
+| ARM64 (file name contains `arm64`) | Windows on ARM64 devices | Native ARM64 games, plus x64/x86 games running under emulation |
+
+Both editions are available as an MSI installer and a portable package.
+
 
 🎮 **Method 3: Steam (Optional)**
 
