@@ -132,8 +132,6 @@ Get it on the [Steam store](https://store.steampowered.com/app/5010920/OpenSpeed
 
 4. Takes effect immediately — see the comparison below
 
-<video src="https://github.com/user-attachments/assets/7c75e37d-bc7a-4639-89a0-a34a21676cba" width="70%"></video>
-
 # 🔧 How It Works
 
 Prerequisites:

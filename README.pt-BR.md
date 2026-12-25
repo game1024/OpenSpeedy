@@ -112,8 +112,6 @@ Disponível na [loja da Steam](https://store.steampowered.com/app/5010920/OpenSp
 
 Veja a comparação abaixo:
 
-<video src="https://github.com/user-attachments/assets/7c75e37d-bc7a-4639-89a0-a34a21676cba" width="70%"></video>
-
 # 🔧 Como Funciona
 
 Pré-requisitos:

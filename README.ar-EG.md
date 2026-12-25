@@ -129,8 +129,6 @@ openspeedy
 
 4. يسري المفعول فورًا — انظر المقارنة أدناه
 
-<video src="https://github.com/user-attachments/assets/7c75e37d-bc7a-4639-89a0-a34a21676cba" width="70%"></video>
-
 # 🔧 كيف يعمل
 
 المتطلبات المسبقة:

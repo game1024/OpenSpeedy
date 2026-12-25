@@ -128,8 +128,6 @@ Verkrijgbaar in de [Steam-winkel](https://store.steampowered.com/app/5010920/Ope
 
 4. Direct van kracht — zie de vergelijking hieronder
 
-<video src="https://github.com/user-attachments/assets/7c75e37d-bc7a-4639-89a0-a34a21676cba" width="70%"></video>
-
 # 🔧 Hoe het werkt
 
 Vereisten voor bouwen:

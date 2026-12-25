@@ -128,8 +128,6 @@ Disponible en la [tienda de Steam](https://store.steampowered.com/app/5010920/Op
 
 4. Efecto inmediato — mira la comparación a continuación
 
-<video src="https://github.com/user-attachments/assets/7c75e37d-bc7a-4639-89a0-a34a21676cba" width="70%"></video>
-
 # 🔧 Cómo funciona
 
 Requisitos de compilación:

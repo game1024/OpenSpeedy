@@ -128,8 +128,6 @@ openspeedy
 
 4. 즉시 적용됨 — 아래 비교 결과를 확인하세요
 
-<video src="https://github.com/user-attachments/assets/7c75e37d-bc7a-4639-89a0-a34a21676cba" width="70%"></video>
-
 # 🔧 작동 원리
 
 사전 요구사항:

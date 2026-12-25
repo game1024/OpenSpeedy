@@ -128,8 +128,6 @@ openspeedy
 
 4. Эффект применяется мгновенно — смотрите сравнение ниже
 
-<video src="https://github.com/user-attachments/assets/7c75e37d-bc7a-4639-89a0-a34a21676cba" width="70%"></video>
-
 # 🔧 Принцип работы
 
 Необходимые инструменты для сборки:

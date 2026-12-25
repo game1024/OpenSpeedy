@@ -128,8 +128,6 @@ Erhältlich im [Steam-Shop](https://store.steampowered.com/app/5010920/OpenSpeed
 
 4. Sofort wirksam — siehe Vergleich unten
 
-<video src="https://github.com/user-attachments/assets/7c75e37d-bc7a-4639-89a0-a34a21676cba" width="70%"></video>
-
 # 🔧 Technische Details
 
 Voraussetzungen:

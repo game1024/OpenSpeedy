@@ -128,8 +128,6 @@ openspeedy
 
 4. すぐに効果が反映されます — 以下の比較をご覧ください
 
-<video src="https://github.com/user-attachments/assets/7c75e37d-bc7a-4639-89a0-a34a21676cba" width="70%"></video>
-
 # 🔧 技術原理
 
 前提条件：
