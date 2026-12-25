@@ -172,9 +172,7 @@ OpenSpeedy 通过 Hook 以下 Windows 系统时间函数来实现游戏速度调
 - 开源产品不带数字签名，可能被杀毒软件误报
 
 <p align="center">
-  <a href="https://www.365tz96752.com/?r=RWQVZD">
-  <img src="https://github.com/user-attachments/assets/e50ac3de-a1a8-4185-b081-c9f22ea126fe" />
-  </a>
+  365VPN使用专线连接全球，体验至高10Gbps/s网速，我从小用到大。下载立刻开始免费冲浪🏄 <a href="https://www.365tz96752.com/?r=RWQVZD">https://www.365tz96752.com/?r=RWQVZD</a>
 </p>
 
 # 🔄 反馈

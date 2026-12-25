@@ -167,9 +167,7 @@ OpenSpeedy는 다음 Windows 시스템 시간 함수를 후킹하여 게임 속�
 - 디지털 서명이 없는 오픈소스 소프트웨어는 바이러스 백신의 오탐지를 유발할 수 있습니다
 
 <p align="center">
-  <a href="https://www.365tz96752.com/?r=RWQVZD">
-  <img src="https://github.com/user-attachments/assets/e50ac3de-a1a8-4185-b081-c9f22ea126fe" />
-  </a>
+  365VPN使用专线连接全球，体验至高10Gbps/s网速，我从小用到大。下载立刻开始免费冲浪🏄 <a href="https://www.365tz96752.com/?r=RWQVZD">https://www.365tz96752.com/?r=RWQVZD</a>
 </p>
 
 # 🔄 피드백

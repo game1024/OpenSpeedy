@@ -167,9 +167,7 @@ OpenSpeedy は以下の Windows システム時間関数をフックすること
 - デジタル署名のないオープンソースソフトウェアは、アンチウイルスソフトに誤検出される可能性があります
 
 <p align="center">
-  <a href="https://www.365tz96752.com/?r=RWQVZD">
-  <img src="https://github.com/user-attachments/assets/e50ac3de-a1a8-4185-b081-c9f22ea126fe" />
-  </a>
+  365VPN使用专线连接全球，体验至高10Gbps/s网速，我从小用到大。下载立刻开始免费冲浪🏄 <a href="https://www.365tz96752.com/?r=RWQVZD">https://www.365tz96752.com/?r=RWQVZD</a>
 </p>
 
 # 🔄 フィードバック

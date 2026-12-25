@@ -167,9 +167,7 @@ OpenSpeedy passt die Spielgeschwindigkeit durch Hooking der folgenden Windows-Ze
 - Open-Source-Software ohne digitale Signatur kann von Antivirenprogrammen fälschlicherweise erkannt werden
 
 <p align="center">
-  <a href="https://www.365tz96752.com/?r=RWQVZD">
-  <img src="https://github.com/user-attachments/assets/e50ac3de-a1a8-4185-b081-c9f22ea126fe" />
-  </a>
+  365VPN使用专线连接全球，体验至高10Gbps/s网速，我从小用到大。下载立刻开始免费冲浪🏄 <a href="https://www.365tz96752.com/?r=RWQVZD">https://www.365tz96752.com/?r=RWQVZD</a>
 </p>
 
 # 🔄 Feedback
