@@ -178,6 +178,12 @@ OpenSpeedy 通过 Hook 以下 Windows 系统时间函数来实现游戏速度调
 - [FAQ](https://github.com/game1024/OpenSpeedy/wiki#faq) - 先查看wiki定位常见问题
 - [GitHub Issues](https://github.com/game1024/OpenSpeedy/issues) - 提交问题报告, 网盘类问题请勿提issue, 我不支持, 谢谢合作～🙏
 
+也可以扫码添加微信反馈问题：
+
+<p align="center">
+  <img src="docs/wechat-qr.png" alt="微信二维码" width="200" />
+</p>
+
 
 # 开源协议
 OpenSpeedy 遵循 [GPL v3](LICENSE) 许可证。
