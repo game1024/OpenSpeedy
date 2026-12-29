@@ -594,6 +594,7 @@ export default function SettingsManager() {
             <MenuItem value="nl-NL">Nederlands</MenuItem>
             <MenuItem value="es-ES">Español</MenuItem>
             <MenuItem value="pt-BR">Português (BR)</MenuItem>
+            <MenuItem value="pt-PT">Português (PT)</MenuItem>
             <MenuItem value="ru-RU">Русский</MenuItem>
             <MenuItem value="hi-IN">हिन्दी</MenuItem>
           </Select>

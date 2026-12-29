@@ -12,11 +12,12 @@ import ruRU from "./locales/ru-RU.json";
 import hiIN from "./locales/hi-IN.json";
 import nlNL from "./locales/nl-NL.json";
 import ptBR from "./locales/pt-BR.json";
+import ptPT from "./locales/pt-PT.json";
 import esES from "./locales/es-ES.json";
 
 const SUPPORTED = [
   "zh-CN", "zh-TW", "ja-JP", "ko-KR", "de-DE",
-  "fr-FR", "en-US", "ru-RU", "hi-IN", "nl-NL", "pt-BR", "es-ES",
+  "fr-FR", "en-US", "ru-RU", "hi-IN", "nl-NL", "pt-BR", "pt-PT", "es-ES",
 ] as const;
 
 // Map Windows system locale to a supported language code
@@ -70,6 +71,7 @@ i18n.use(initReactI18next).init({
     "hi-IN": { translation: hiIN },
     "nl-NL": { translation: nlNL },
     "pt-BR": { translation: ptBR },
+    "pt-PT": { translation: ptPT },
     "es-ES": { translation: esES },
   },
   lng: "en-US",
