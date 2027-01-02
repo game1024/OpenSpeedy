@@ -22,6 +22,14 @@ export interface SettingsState {
 
   holdShortcut: string;
   holdSpeed: number;
+  hold2Shortcut: string;
+  hold2Speed: number;
+  hold3Shortcut: string;
+  hold3Speed: number;
+  hold4Shortcut: string;
+  hold4Speed: number;
+  hold5Shortcut: string;
+  hold5Speed: number;
 
   theme: "light" | "dark";
   autoStart: boolean;
@@ -54,6 +62,14 @@ export const DEFAULTS: SettingsState = {
 
   holdShortcut: "",
   holdSpeed: 2.0,
+  hold2Shortcut: "",
+  hold2Speed: 2.0,
+  hold3Shortcut: "",
+  hold3Speed: 2.0,
+  hold4Shortcut: "",
+  hold4Speed: 2.0,
+  hold5Shortcut: "",
+  hold5Speed: 2.0,
 
   theme: "light" as const,
   autoStart: false,

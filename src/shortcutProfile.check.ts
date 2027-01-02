@@ -41,6 +41,10 @@ function globals(partial: Partial<GlobalShortcuts>): GlobalShortcuts {
     gear4Shortcut: "",
     gear5Shortcut: "",
     holdShortcut: "",
+    hold2Shortcut: "",
+    hold3Shortcut: "",
+    hold4Shortcut: "",
+    hold5Shortcut: "",
     ...partial,
   };
 }
@@ -51,6 +55,7 @@ const globalKeys = globals({
   resetSpeedShortcut: "Ctrl+Alt+0",
   gear3Shortcut: "Ctrl+Shift+3",
   holdShortcut: "Ctrl+Shift+H",
+  hold2Shortcut: "Ctrl+Shift+J",
 });
 
 const game: ShortcutProfile = {
@@ -158,6 +163,10 @@ const steps: SpeedValues = {
   gear4Speed: 10,
   gear5Speed: 100,
   holdSpeed: 2,
+  hold2Speed: 0.5,
+  hold3Speed: 3,
+  hold4Speed: 4,
+  hold5Speed: 5,
 };
 const stepped: ShortcutProfile = { ...game, values: { increaseSpeedStep: 3 } };
 const steppedHit = resolveSpeedValues(steps, [stepped], "gameA.exe");
@@ -195,8 +204,40 @@ const legacy = normalizeProfiles([{
 const inherited = resolveSpeedValues(steps, legacy, "old.exe");
 assert(
   (Object.keys(steps) as (keyof SpeedValues)[]).every(key => inherited[key] === steps[key]),
-  "legacy inherits all eight",
+  "legacy inherits all speed values",
 );
+
+const holdEntries = registrationEntries(resolveShortcuts(globalKeys, [], ""));
+assert(holdEntries.find(entry => entry.shortcut === "Ctrl+Shift+H")?.hold === true, "first hold chord holds");
+assert(holdEntries.find(entry => entry.shortcut === "Ctrl+Shift+J")?.hold === true, "second hold chord holds");
+
+const holdProfile: ShortcutProfile = {
+  id: "h",
+  name: "Hold",
+  processes: ["hold.exe"],
+  shortcuts: { hold2Shortcut: "Pad:LB+Down" },
+  values: { hold2Speed: 0.25 },
+};
+const holdResolved = resolveShortcuts(globalKeys, [holdProfile], "hold.exe");
+assert(holdResolved.shortcuts.hold2Shortcut === "Pad:LB+Down", "override second hold shortcut");
+assert(holdResolved.shortcuts.holdShortcut === "Ctrl+Shift+H", "first hold inherits globally");
+const holdValues = resolveSpeedValues(steps, [holdProfile], "hold.exe");
+assert(holdValues.hold2Speed === 0.25 && holdValues.holdSpeed === 2, "second hold speed override only");
+const holdRoundtrip = normalizeProfiles([{
+  id: "h",
+  name: "Hold",
+  processes: ["hold.exe"],
+  shortcuts: { hold2Shortcut: "Pad:LB+Down" },
+  values: { hold2Speed: 0.25, hold3Speed: Number.NaN },
+}]);
+assert(holdRoundtrip[0]?.shortcuts.hold2Shortcut === "Pad:LB+Down", "second hold shortcut roundtrips");
+assert(holdRoundtrip[0]?.values?.hold2Speed === 0.25, "second hold speed roundtrips");
+assert(holdRoundtrip[0]?.values?.hold3Speed === undefined, "invalid hold speed dropped");
+
+const holdConflict = registrationEntries(previewShortcuts(globalKeys, { holdShortcut: "Ctrl+Shift+J" }));
+const conflictEntries = holdConflict.filter(entry => entry.shortcut === "Ctrl+Shift+J");
+assert(conflictEntries.length === 1 && conflictEntries[0]?.conflict === true, "colliding holds conflict");
+assert(conflictEntries[0]?.hold === false, "conflicting hold chord loses hold behavior");
 
 const withValue = upsertProfile([], { ...game, values: { increaseSpeedStep: 1 } });
 const resaved = upsertProfile(withValue, {

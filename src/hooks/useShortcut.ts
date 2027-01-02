@@ -7,6 +7,7 @@ import type { SettingsState } from "../store/settings";
 import {
   diffRegistration,
   globalShortcuts,
+  holdSpeedKey,
   registrationEntries,
   registrationSignature,
   resolveShortcuts,
@@ -99,7 +100,9 @@ let chain: Promise<void> = Promise.resolve();
 let primed = false;
 let active: RegEntry[] = [];
 let activeSig = "";
-let holdChord: string | null = null;
+// Shortcuts currently held down, oldest first. Releasing the newest falls back
+// to whichever hold shortcut is still down, so overlapping holds behave.
+let heldChords: string[] = [];
 let lastForeground = "";
 let watching = false;
 let suspended = 0;
@@ -133,8 +136,9 @@ function runSlot(slot: ShortcutSlot, phase: "press" | "release") {
     persistSpeed(speed);
     return;
   }
-  if (slot === "holdShortcut") {
-    const factor = phase === "press" ? speedOf("holdSpeed", 2) : 1;
+  const holdSpeed = holdSpeedKey(slot);
+  if (holdSpeed) {
+    const factor = phase === "press" ? speedOf(holdSpeed, 2) : 1;
     invoke("bridge_set_speed", { factor });
     persistSpeed(factor);
   }
@@ -144,10 +148,22 @@ function onChord(entry: RegEntry, state: "Pressed" | "Released") {
   if (entry.conflict) return;
   if (entry.hold) {
     if (state === "Pressed") {
-      holdChord = entry.shortcut;
+      heldChords = heldChords.filter(chord => chord !== entry.shortcut);
+      heldChords.push(entry.shortcut);
       runSlot(entry.slot, "press");
-    } else if (holdChord === entry.shortcut) {
-      holdChord = null;
+      return;
+    }
+    const index = heldChords.indexOf(entry.shortcut);
+    if (index === -1) return;
+    heldChords.splice(index, 1);
+    const previous = heldChords[heldChords.length - 1];
+    const fallback = previous
+      ? active.find(item => item.hold && item.shortcut === previous)
+      : undefined;
+    if (fallback) {
+      runSlot(fallback.slot, "press");
+    } else {
+      heldChords = [];
       runSlot(entry.slot, "release");
     }
     return;
@@ -219,8 +235,8 @@ async function applyActive(force: boolean) {
     return;
   }
 
-  if (holdChord && nextSig !== activeSig) {
-    holdChord = null;
+  if (heldChords.length > 0 && nextSig !== activeSig) {
+    heldChords = [];
     invoke("bridge_set_speed", { factor: 1.0 });
     persistSpeed(1);
   }

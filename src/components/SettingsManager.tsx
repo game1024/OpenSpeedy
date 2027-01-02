@@ -32,7 +32,7 @@ import { addAcceleratedNames } from "../store/process";
 import type { SettingsState } from "../store/settings";
 import { loadShortcutProfiles, saveShortcutProfiles } from "../store/settings";
 import {
-  deleteProfile, exeBase, exeKey, globalShortcuts, newlyAddedExes, previewShortcuts, profilesOverriding, profilesOverridingValue,
+  deleteProfile, exeBase, exeKey, globalShortcuts, HOLD_BINDINGS, newlyAddedExes, previewShortcuts, profilesOverriding, profilesOverridingValue,
   SPEED_VALUE_BOUNDS, upsertProfile,
   type ShortcutProfile, type ShortcutSlot, type SpeedValueKey,
 } from "../shortcutProfile";
@@ -510,12 +510,17 @@ export default function SettingsManager() {
                 <TableCell sx={{ border: "none" }}>{numberCell(`gear${gear}Speed` as SpeedValueKey, 1)}</TableCell>
               </TableRow>
             ))}
-            {/* Hold shortcut — press to activate, release to reset */}
-            <TableRow>
-              {labelCell(t("settings.hold"), overridesFor(["holdShortcut"], ["holdSpeed"]))}
-              <TableCell sx={{ border: "none" }}>{cell("holdShortcut")}</TableCell>
-              <TableCell sx={{ border: "none" }}>{numberCell("holdSpeed", 2)}</TableCell>
-            </TableRow>
+            {/* Hold shortcuts — press for the bound multiplier, release to reset */}
+            {HOLD_BINDINGS.map((binding, index) => (
+              <TableRow key={binding.shortcut}>
+                {labelCell(
+                  `${t("settings.hold")} ${index + 1}`,
+                  overridesFor([binding.shortcut], [binding.speed]),
+                )}
+                <TableCell sx={{ border: "none" }}>{cell(binding.shortcut)}</TableCell>
+                <TableCell sx={{ border: "none" }}>{numberCell(binding.speed, 2)}</TableCell>
+              </TableRow>
+            ))}
           </TableBody>
         </Table>
 

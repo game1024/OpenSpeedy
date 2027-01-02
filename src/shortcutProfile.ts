@@ -1,4 +1,16 @@
-/** Nine speed-shortcut slots. Empty in a profile means inherit the global value. */
+/** Hold-to-speed slots. The first keeps the legacy key so saved settings survive. */
+export const HOLD_BINDINGS = [
+  { shortcut: "holdShortcut", speed: "holdSpeed" },
+  { shortcut: "hold2Shortcut", speed: "hold2Speed" },
+  { shortcut: "hold3Shortcut", speed: "hold3Speed" },
+  { shortcut: "hold4Shortcut", speed: "hold4Speed" },
+  { shortcut: "hold5Shortcut", speed: "hold5Speed" },
+] as const;
+
+export type HoldSlot = (typeof HOLD_BINDINGS)[number]["shortcut"];
+export type HoldSpeedKey = (typeof HOLD_BINDINGS)[number]["speed"];
+
+/** Thirteen speed-shortcut slots. Empty in a profile means inherit the global value. */
 
 export const SHORTCUT_SLOTS = [
   "increaseSpeedShortcut",
@@ -10,10 +22,23 @@ export const SHORTCUT_SLOTS = [
   "gear4Shortcut",
   "gear5Shortcut",
   "holdShortcut",
+  "hold2Shortcut",
+  "hold3Shortcut",
+  "hold4Shortcut",
+  "hold5Shortcut",
 ] as const;
 
 export type ShortcutSlot = (typeof SHORTCUT_SLOTS)[number];
 export type GlobalShortcuts = Record<ShortcutSlot, string>;
+
+export function isHoldSlot(slot: ShortcutSlot): slot is HoldSlot {
+  return HOLD_BINDINGS.some(binding => binding.shortcut === slot);
+}
+
+/** Speed key bound to a hold shortcut slot, or null for the other shortcut kinds. */
+export function holdSpeedKey(slot: ShortcutSlot): HoldSpeedKey | null {
+  return HOLD_BINDINGS.find(binding => binding.shortcut === slot)?.speed ?? null;
+}
 
 /** Inclusive bounds, same as the global number fields. Missing key means inherit. */
 export const SPEED_VALUE_BOUNDS = {
@@ -25,6 +50,10 @@ export const SPEED_VALUE_BOUNDS = {
   gear4Speed: [0.01, 100],
   gear5Speed: [0.01, 100],
   holdSpeed: [0.01, 100],
+  hold2Speed: [0.01, 100],
+  hold3Speed: [0.01, 100],
+  hold4Speed: [0.01, 100],
+  hold5Speed: [0.01, 100],
 } as const;
 
 export type SpeedValueKey = keyof typeof SPEED_VALUE_BOUNDS;
@@ -295,7 +324,7 @@ export function registrationEntries(resolved: ResolveResult): RegEntry[] {
     out.push({
       shortcut,
       slot,
-      hold: slot === "holdShortcut" && !isConflict,
+      hold: isHoldSlot(slot) && !isConflict,
       conflict: isConflict,
     });
   }
