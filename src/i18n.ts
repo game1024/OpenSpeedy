@@ -14,10 +14,11 @@ import nlNL from "./locales/nl-NL.json";
 import ptBR from "./locales/pt-BR.json";
 import ptPT from "./locales/pt-PT.json";
 import esES from "./locales/es-ES.json";
+import arEG from "./locales/ar-EG.json";
 
 const SUPPORTED = [
   "zh-CN", "zh-TW", "ja-JP", "ko-KR", "de-DE",
-  "fr-FR", "en-US", "ru-RU", "hi-IN", "nl-NL", "pt-BR", "pt-PT", "es-ES",
+  "fr-FR", "en-US", "ru-RU", "hi-IN", "nl-NL", "pt-BR", "pt-PT", "es-ES", "ar-EG",
 ] as const;
 
 // Map Windows system locale to a supported language code
@@ -53,6 +54,7 @@ export function mapSystemLocale(raw: string | null): string {
     nl: "nl-NL",
     pt: "pt-BR",
     es: "es-ES",
+    ar: "ar-EG",
   };
 
   return LANG_MAP[lang] ?? "en-US";
@@ -73,10 +75,15 @@ i18n.use(initReactI18next).init({
     "pt-BR": { translation: ptBR },
     "pt-PT": { translation: ptPT },
     "es-ES": { translation: esES },
+    "ar-EG": { translation: arEG },
   },
   lng: "en-US",
   fallbackLng: "en-US",
   interpolation: { escapeValue: false },
+});
+
+i18n.on("languageChanged", (lng) => {
+  if (typeof document !== "undefined") document.documentElement.lang = lng;
 });
 
 // On startup: use system language unless user explicitly chose a different one.

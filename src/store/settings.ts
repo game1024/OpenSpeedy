@@ -36,7 +36,7 @@ export interface SettingsState {
   silentAutostart: boolean;
   alwaysOnTop: boolean;
   hideToTray: boolean;
-  language: "zh-CN" | "zh-TW" | "ja-JP" | "ko-KR" | "de-DE" | "fr-FR" | "en-US" | "ru-RU" | "hi-IN" | "nl-NL" | "pt-BR" | "pt-PT" | "es-ES";
+  language: "zh-CN" | "zh-TW" | "ja-JP" | "ko-KR" | "de-DE" | "fr-FR" | "en-US" | "ru-RU" | "hi-IN" | "nl-NL" | "pt-BR" | "pt-PT" | "es-ES" | "ar-EG";
   speed: number;
 }
 
