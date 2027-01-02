@@ -602,7 +602,6 @@ export default function SettingsManager() {
             <MenuItem value="pt-PT">Português (PT)</MenuItem>
             <MenuItem value="ru-RU">Русский</MenuItem>
             <MenuItem value="hi-IN">हिन्दी</MenuItem>
-            <MenuItem value="ar-EG">العربية</MenuItem>
           </Select>
         </Row>
           </>
